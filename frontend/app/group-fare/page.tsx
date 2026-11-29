@@ -63,7 +63,13 @@ export default function PublicGroupFarePage() {
   }, []);
 
   useEffect(() => {
-    void loadOffers();
+    const timer = window.setTimeout(() => {
+      void loadOffers();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadOffers]);
 
   const formatDate = (date: string) => {
@@ -157,17 +163,13 @@ export default function PublicGroupFarePage() {
               <div className="card h-100 shadow-sm border-0">
                 <div className="card-body p-4">
                   <div className="d-flex justify-content-between align-items-start gap-2 mb-3">
-                    <span className="badge bg-primary">
-                      GROUP FARE
-                    </span>
+                    <span className="badge bg-primary">GROUP FARE</span>
                     <span className="badge bg-success">
                       {offer.available_seats} Seats Available
                     </span>
                   </div>
 
-                  <h5 className="fw-bold mb-3">
-                    {offer.airline_name}
-                  </h5>
+                  <h5 className="fw-bold mb-3">{offer.airline_name}</h5>
 
                   <div className="d-flex align-items-center justify-content-between mb-4">
                     <div>
@@ -211,9 +213,7 @@ export default function PublicGroupFarePage() {
                   </div>
 
                   <div className="bg-light rounded-3 p-3 mb-3">
-                    <small className="text-muted d-block">
-                      Group Fare
-                    </small>
+                    <small className="text-muted d-block">Group Fare</small>
                     <h3 className="fw-bold text-primary mb-0">
                       {formatFare(offer.fare, offer.currency)}
                     </h3>
@@ -236,10 +236,7 @@ export default function PublicGroupFarePage() {
                     </details>
                   )}
 
-                  <Link
-                    href="/login"
-                    className="btn btn-primary w-100"
-                  >
+                  <Link href="/login" className="btn btn-primary w-100">
                     Agent Login to Request
                   </Link>
                 </div>
