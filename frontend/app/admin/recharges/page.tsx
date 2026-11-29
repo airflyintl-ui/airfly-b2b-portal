@@ -35,8 +35,7 @@ export default function AdminRechargesPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
 
-  // ADMIN AUTH HEADER
-  const getAdminHeaders = () => {
+  const getAdminHeaders = useCallback(() => {
     const token = localStorage.getItem("admin_token");
 
     if (!token) {
@@ -48,20 +47,21 @@ export default function AdminRechargesPage() {
       Accept: "application/json",
       Authorization: `Bearer ${token}`,
     };
-  };
+  }, [router]);
 
-  // CHECK ADMIN AUTHORIZATION
-  const handleAuthFailure = (status: number) => {
-    if (status === 401 || status === 403) {
-      localStorage.removeItem("admin_token");
-      router.replace("/admin/login");
-      return true;
-    }
+  const handleAuthFailure = useCallback(
+    (status: number) => {
+      if (status === 401 || status === 403) {
+        localStorage.removeItem("admin_token");
+        router.replace("/admin/login");
+        return true;
+      }
 
-    return false;
-  };
+      return false;
+    },
+    [router]
+  );
 
-  // LOAD RECHARGES
   const loadRecharges = useCallback(async () => {
     try {
       setLoading(true);
@@ -106,9 +106,8 @@ export default function AdminRechargesPage() {
     } finally {
       setLoading(false);
     }
-  }, [router]);
+  }, [getAdminHeaders, handleAuthFailure]);
 
-  // Defer the initial request to avoid synchronous state updates in an effect.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadRecharges();
@@ -119,7 +118,6 @@ export default function AdminRechargesPage() {
     };
   }, [loadRecharges]);
 
-  // FILTER
   const filteredRecharges = useMemo(() => {
     const keyword = search.toLowerCase().trim();
 
@@ -144,7 +142,6 @@ export default function AdminRechargesPage() {
     });
   }, [recharges, search, statusFilter]);
 
-  // SUMMARY
   const pendingRecharges = recharges.filter(
     (item) => item.status === "Pending"
   );
@@ -167,7 +164,6 @@ export default function AdminRechargesPage() {
     0
   );
 
-  // APPROVE
   const approveRecharge = async (id: number) => {
     if (!confirm("Are you sure you want to approve this recharge?")) {
       return;
@@ -219,7 +215,6 @@ export default function AdminRechargesPage() {
     }
   };
 
-  // REJECT
   const rejectRecharge = async (id: number) => {
     if (!confirm("Are you sure you want to reject this recharge?")) {
       return;
@@ -271,7 +266,6 @@ export default function AdminRechargesPage() {
     }
   };
 
-  // DATE FORMAT
   const formatDate = (date?: string) => {
     if (!date) return "-";
 
@@ -284,7 +278,6 @@ export default function AdminRechargesPage() {
     });
   };
 
-  // STATUS BADGE
   const statusBadge = (status: Recharge["status"]) => {
     if (status === "Approved") {
       return <span className="badge bg-success">Approved</span>;
@@ -301,7 +294,6 @@ export default function AdminRechargesPage() {
     );
   };
 
-  // UI
   return (
     <div
       className="flex-grow-1"
@@ -312,8 +304,6 @@ export default function AdminRechargesPage() {
       }}
     >
       <div className="container-fluid p-4">
-
-        {/* HEADER */}
         <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
           <div>
             <h2 className="fw-bold mb-1">
@@ -326,17 +316,16 @@ export default function AdminRechargesPage() {
           </div>
 
           <button
+            type="button"
             className="btn btn-outline-primary"
-            onClick={loadRecharges}
+            onClick={() => void loadRecharges()}
             disabled={loading}
           >
             🔄 Refresh
           </button>
         </div>
 
-        {/* SUMMARY CARDS */}
         <div className="row g-3 mb-4">
-
           <div className="col-lg-3 col-md-6">
             <div className="card border-0 shadow-sm h-100">
               <div className="card-body">
@@ -394,14 +383,11 @@ export default function AdminRechargesPage() {
               </div>
             </div>
           </div>
-
         </div>
 
-        {/* FILTER */}
         <div className="card border-0 shadow-sm mb-4">
           <div className="card-body">
             <div className="row g-3 align-items-center">
-
               <div className="col-lg-7">
                 <div className="input-group">
                   <span className="input-group-text">🔍</span>
@@ -435,15 +421,12 @@ export default function AdminRechargesPage() {
                   {filteredRecharges.length !== 1 ? "s" : ""}
                 </span>
               </div>
-
             </div>
           </div>
         </div>
 
-        {/* TABLE */}
         <div className="card border-0 shadow-sm">
           <div className="card-body p-0">
-
             {loading ? (
               <div className="text-center py-5">
                 <div
@@ -470,7 +453,6 @@ export default function AdminRechargesPage() {
             ) : (
               <div className="table-responsive">
                 <table className="table table-hover align-middle mb-0">
-
                   <thead className="table-light">
                     <tr>
                       <th className="px-4">ID</th>
@@ -487,7 +469,6 @@ export default function AdminRechargesPage() {
                   <tbody>
                     {filteredRecharges.map((recharge) => (
                       <tr key={recharge.id}>
-
                         <td className="px-4">
                           <strong>#{recharge.id}</strong>
                         </td>
@@ -545,13 +526,12 @@ export default function AdminRechargesPage() {
                         <td className="text-end px-4">
                           {recharge.status === "Pending" ? (
                             <div className="btn-group">
-
                               <button
                                 type="button"
                                 className="btn btn-sm btn-success"
                                 disabled={processingId !== null}
                                 onClick={() =>
-                                  approveRecharge(recharge.id)
+                                  void approveRecharge(recharge.id)
                                 }
                               >
                                 {processingId === recharge.id
@@ -564,29 +544,24 @@ export default function AdminRechargesPage() {
                                 className="btn btn-sm btn-outline-danger"
                                 disabled={processingId !== null}
                                 onClick={() =>
-                                  rejectRecharge(recharge.id)
+                                  void rejectRecharge(recharge.id)
                                 }
                               >
                                 Reject
                               </button>
-
                             </div>
                           ) : (
                             <span className="text-muted">—</span>
                           )}
                         </td>
-
                       </tr>
                     ))}
                   </tbody>
-
                 </table>
               </div>
             )}
-
           </div>
         </div>
-
       </div>
     </div>
   );
