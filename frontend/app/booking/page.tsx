@@ -18,6 +18,8 @@ type Flight = {
   economy_fare?: number | string;
   economyFare?: number | string;
   fare?: number | string;
+  available_seats?: number | string;
+  status?: boolean | number;
 };
 
 type BookingResponse = {
@@ -31,6 +33,44 @@ type BookingResponse = {
   };
   errors?: Record<string, string | string[]>;
 };
+
+type ManualFlightsResponse = {
+  success?: boolean;
+  flights?: Flight[];
+  data?: Flight[] | {
+    data?: Flight[];
+  };
+};
+
+function extractManualFlights(data: unknown): Flight[] {
+  if (Array.isArray(data)) {
+    return data as Flight[];
+  }
+
+  if (!data || typeof data !== "object") {
+    return [];
+  }
+
+  const response = data as ManualFlightsResponse;
+
+  if (Array.isArray(response.flights)) {
+    return response.flights;
+  }
+
+  if (Array.isArray(response.data)) {
+    return response.data;
+  }
+
+  if (
+    response.data &&
+    typeof response.data === "object" &&
+    Array.isArray(response.data.data)
+  ) {
+    return response.data.data;
+  }
+
+  return [];
+}
 
 export default function BookingPage() {
   const router = useRouter();
@@ -57,32 +97,84 @@ export default function BookingPage() {
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [error, setError] = useState("");
 
-  // LOAD SELECTED MANUAL FLIGHT
+  // VERIFY SELECTED FLIGHT AGAINST ADMIN MANUAL INVENTORY
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const data = localStorage.getItem("selected_flight");
-
-      if (!data) {
-        router.push("/flight-search");
-        return;
-      }
-
+    const timer = window.setTimeout(async () => {
       try {
-        const parsedFlight: Flight = JSON.parse(data);
+        const token = localStorage.getItem("token");
+        const savedFlight = localStorage.getItem("selected_flight");
+
+        if (!token) {
+          router.push("/login");
+          return;
+        }
+
+        if (!savedFlight) {
+          router.push("/flight-search");
+          return;
+        }
+
+        const parsedFlight: Flight = JSON.parse(savedFlight);
 
         if (
           !parsedFlight ||
           typeof parsedFlight !== "object" ||
-          !parsedFlight.id
+          !parsedFlight.id ||
+          !Number.isInteger(Number(parsedFlight.id))
         ) {
-          throw new Error("Invalid manual flight information");
+          throw new Error("Invalid flight information.");
         }
 
-        setFlight(parsedFlight);
+        const response = await fetch(`${API}/agent/flights`, {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          cache: "no-store",
+        });
+
+        if (response.status === 401) {
+          localStorage.removeItem("token");
+          localStorage.removeItem("selected_flight");
+          router.push("/login");
+          return;
+        }
+
+        const data: unknown = await response.json();
+
+        if (!response.ok) {
+          throw new Error("Unable to verify manual flight.");
+        }
+
+        const manualFlights = extractManualFlights(data);
+
+        const verifiedFlight = manualFlights.find(
+          (item) =>
+            Number(item.id) === Number(parsedFlight.id) &&
+            (item.status === true || Number(item.status) === 1) &&
+            Number(item.available_seats ?? 0) > 0
+        );
+
+        if (!verifiedFlight) {
+          localStorage.removeItem("selected_flight");
+
+          throw new Error(
+            "This flight is not an active Admin Manual Flight or has no available seats. Please select another flight."
+          );
+        }
+
+        setFlight(verifiedFlight);
       } catch (loadError) {
-        console.error("Invalid selected flight:", loadError);
+        console.error("Flight verification error:", loadError);
+
         localStorage.removeItem("selected_flight");
-        router.push("/flight-search");
+
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to verify selected flight."
+        );
       } finally {
         setFlightLoaded(true);
       }
@@ -147,7 +239,7 @@ export default function BookingPage() {
 
   const fare = getFare();
   const totalPassengers = adults + children + infants;
-  const totalAmount = fare * adults;
+  const totalAmount = fare * (adults + children);
 
   // SUBMIT BOOKING REQUEST FOR ADMIN APPROVAL
   const submitBookingRequest = async () => {
@@ -189,11 +281,11 @@ export default function BookingPage() {
     }
 
     if (!flight?.id || !Number.isInteger(Number(flight.id))) {
-      setError("Valid Manual Flight information is required.");
+      setError("Valid Admin Manual Flight information is required.");
       return;
     }
 
-    if (fare <= 0) {
+    if (!Number.isFinite(fare) || fare <= 0) {
       setError("Valid flight fare is not available.");
       return;
     }
@@ -203,7 +295,11 @@ export default function BookingPage() {
       return;
     }
 
-    if (totalPassengers > 9) {
+    if (
+      adults + children + infants > 9 ||
+      children < 0 ||
+      infants < 0
+    ) {
       setError("Maximum 9 passengers are allowed.");
       return;
     }
@@ -216,8 +312,45 @@ export default function BookingPage() {
     setLoading(true);
 
     try {
+      // RECHECK FLIGHT BEFORE SUBMISSION
+      const verifyResponse = await fetch(`${API}/agent/flights`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        cache: "no-store",
+      });
+
+      if (verifyResponse.status === 401) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("selected_flight");
+        router.push("/login");
+        return;
+      }
+
+      if (!verifyResponse.ok) {
+        throw new Error("Unable to recheck manual flight availability.");
+      }
+
+      const verifyData: unknown = await verifyResponse.json();
+      const currentFlights = extractManualFlights(verifyData);
+
+      const currentFlight = currentFlights.find(
+        (item) =>
+          Number(item.id) === Number(flight.id) &&
+          (item.status === true || Number(item.status) === 1) &&
+          Number(item.available_seats ?? 0) >= adults + children
+      );
+
+      if (!currentFlight) {
+        throw new Error(
+          "This flight is no longer active or does not have enough available seats."
+        );
+      }
+
       const bookingData = {
-        flight_id: Number(flight.id),
+        flight_id: Number(currentFlight.id),
         passenger_name: passengerName.trim(),
         passport: passport.trim(),
         nationality,
@@ -274,8 +407,11 @@ export default function BookingPage() {
       }
     } catch (requestError) {
       console.error("Booking Request API Error:", requestError);
+
       setError(
-        "Unable to connect to the server. Please try again."
+        requestError instanceof Error
+          ? requestError.message
+          : "Unable to connect to the server. Please try again."
       );
     } finally {
       setLoading(false);
@@ -283,11 +419,29 @@ export default function BookingPage() {
   };
 
   // LOADING
-  if (!flightLoaded || !flight) {
+  if (!flightLoaded) {
     return (
       <div className="container py-5 text-center">
         <div className="spinner-border text-primary" />
-        <p className="mt-3">Loading flight...</p>
+        <p className="mt-3">Verifying Admin Manual Flight...</p>
+      </div>
+    );
+  }
+
+  if (!flight) {
+    return (
+      <div className="container py-5">
+        <div className="alert alert-danger">
+          {error || "No valid Admin Manual Flight selected."}
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => router.push("/flight-search")}
+        >
+          Back to Flight Search
+        </button>
       </div>
     );
   }
@@ -348,7 +502,7 @@ export default function BookingPage() {
               <p className="mb-0">
                 <strong>Displayed Fare:</strong>{" "}
                 <span className="fw-bold text-success fs-5">
-                  ৳ {fare.toLocaleString()}
+                  ৳ {fare.toLocaleString("en-BD")}
                 </span>
               </p>
 
@@ -365,7 +519,7 @@ export default function BookingPage() {
 
               <h3 className="text-success mb-0">
                 {walletBalance !== null
-                  ? `৳ ${walletBalance.toLocaleString()}`
+                  ? `৳ ${walletBalance.toLocaleString("en-BD")}`
                   : "Not available"}
               </h3>
 
@@ -405,7 +559,7 @@ export default function BookingPage() {
               <div className="d-flex justify-content-between mt-2">
                 <strong>Estimated Amount</strong>
                 <strong className="text-success">
-                  ৳ {totalAmount.toLocaleString()}
+                  ৳ {totalAmount.toLocaleString("en-BD")}
                 </strong>
               </div>
 
@@ -626,7 +780,7 @@ export default function BookingPage() {
                 ) : (
                   <>
                     Submit Booking Request — ৳{" "}
-                    {totalAmount.toLocaleString()}
+                    {totalAmount.toLocaleString("en-BD")}
                   </>
                 )}
               </button>
