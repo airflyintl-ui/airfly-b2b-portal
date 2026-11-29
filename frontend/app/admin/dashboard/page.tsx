@@ -21,7 +21,9 @@ type DashboardResponse = {
   wallet?: number | string | null;
   total_agents?: number;
   total_bookings?: number;
+  pending_bookings?: number;
   confirmed_bookings?: number;
+  rejected_bookings?: number;
   cancelled_bookings?: number;
   pending_recharge?: number;
   recent_bookings?: RecentBooking[];
@@ -83,7 +85,7 @@ const adminMenu: AdminMenuItem[] = [
   },
   {
     title: "Booking Management",
-    description: "View and manage agent bookings",
+    description: "View and approve agent booking requests",
     icon: "📋",
     path: "/admin/bookings",
     color: "info",
@@ -142,41 +144,49 @@ const adminMenu: AdminMenuItem[] = [
 export default function AdminDashboard() {
   const router = useRouter();
 
-  const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
+  const [dashboard, setDashboard] =
+    useState<DashboardResponse | null>(null);
 
-  const [groupFareStats, setGroupFareStats] = useState<GroupFareStats>({
-    totalOffers: 0,
-    totalRequests: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
-  });
+  const [groupFareStats, setGroupFareStats] =
+    useState<GroupFareStats>({
+      totalOffers: 0,
+      totalRequests: 0,
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+    });
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const token = localStorage.getItem("admin_token");
-
-    if (!token) {
-      router.replace("/admin/login");
-      return;
-    }
+    let cancelled = false;
 
     const loadDashboard = async () => {
+      const token = localStorage.getItem("admin_token");
+
+      if (!token) {
+        router.replace("/admin/login");
+        return;
+      }
+
       try {
         const headers = {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
         };
 
-        const response = await fetch(`${API}/admin/dashboard`, {
-          method: "GET",
-          headers,
-          cache: "no-store",
-        });
+        const response = await fetch(
+          `${API.replace(/\/+$/, "")}/admin/dashboard`,
+          {
+            method: "GET",
+            headers,
+            cache: "no-store",
+          }
+        );
 
-        const data = (await response.json()) as DashboardResponse;
+        const data =
+          (await response.json()) as DashboardResponse;
 
         if (response.status === 401 || response.status === 403) {
           localStorage.removeItem("admin_token");
@@ -185,25 +195,38 @@ export default function AdminDashboard() {
         }
 
         if (!response.ok || !data.success) {
-          setError(data.message || "Unable to load Admin Dashboard.");
+          if (!cancelled) {
+            setError(
+              data.message || "Unable to load Admin Dashboard."
+            );
+          }
           return;
         }
 
-        setDashboard(data);
+        if (!cancelled) {
+          setDashboard(data);
+        }
 
         try {
-          const [offersResponse, requestsResponse] = await Promise.all([
-            fetch(`${API}/admin/group-fares`, {
-              method: "GET",
-              headers,
-              cache: "no-store",
-            }),
-            fetch(`${API}/admin/group-fare-requests`, {
-              method: "GET",
-              headers,
-              cache: "no-store",
-            }),
-          ]);
+          const [offersResponse, requestsResponse] =
+            await Promise.all([
+              fetch(
+                `${API.replace(/\/+$/, "")}/admin/group-fares`,
+                {
+                  method: "GET",
+                  headers,
+                  cache: "no-store",
+                }
+              ),
+              fetch(
+                `${API.replace(/\/+$/, "")}/admin/group-fare-requests`,
+                {
+                  method: "GET",
+                  headers,
+                  cache: "no-store",
+                }
+              ),
+            ]);
 
           const offersData = offersResponse.ok
             ? await offersResponse.json()
@@ -213,41 +236,63 @@ export default function AdminDashboard() {
             ? await requestsResponse.json()
             : {};
 
-          const offers: GroupFareOffer[] = Array.isArray(offersData.offers)
-            ? offersData.offers
-            : [];
+          const offers: GroupFareOffer[] =
+            Array.isArray(offersData.offers)
+              ? offersData.offers
+              : [];
 
-          const requests: GroupFareRequest[] = Array.isArray(
-            requestsData.requests
-          )
-            ? requestsData.requests
-            : [];
+          const requests: GroupFareRequest[] =
+            Array.isArray(requestsData.requests)
+              ? requestsData.requests
+              : [];
 
-          setGroupFareStats({
-            totalOffers: offers.length,
-            totalRequests: requests.length,
-            pending: requests.filter(
-              (item) => item.status?.toLowerCase() === "pending"
-            ).length,
-            approved: requests.filter(
-              (item) => item.status?.toLowerCase() === "approved"
-            ).length,
-            rejected: requests.filter(
-              (item) => item.status?.toLowerCase() === "rejected"
-            ).length,
-          });
+          if (!cancelled) {
+            setGroupFareStats({
+              totalOffers: offers.length,
+              totalRequests: requests.length,
+              pending: requests.filter(
+                (item) =>
+                  item.status?.toLowerCase() === "pending"
+              ).length,
+              approved: requests.filter(
+                (item) =>
+                  item.status?.toLowerCase() === "approved"
+              ).length,
+              rejected: requests.filter(
+                (item) =>
+                  item.status?.toLowerCase() === "rejected"
+              ).length,
+            });
+          }
         } catch (groupFareError) {
-          console.error("Group Fare Dashboard Error:", groupFareError);
+          console.error(
+            "Group Fare Dashboard Error:",
+            groupFareError
+          );
         }
       } catch (err) {
         console.error("Admin Dashboard Error:", err);
-        setError("Cannot connect to the backend. Please try again.");
+
+        if (!cancelled) {
+          setError(
+            "Cannot connect to the backend. Please try again."
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
-    void loadDashboard();
+    const timer = window.setTimeout(() => {
+      void loadDashboard();
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [router]);
 
   const handleLogout = async () => {
@@ -255,13 +300,16 @@ export default function AdminDashboard() {
 
     try {
       if (token) {
-        await fetch(`${API}/admin/logout`, {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        });
+        await fetch(
+          `${API.replace(/\/+$/, "")}/admin/logout`,
+          {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        );
       }
     } catch (err) {
       console.error("Admin Logout Error:", err);
@@ -286,6 +334,7 @@ export default function AdminDashboard() {
         <div className="alert alert-danger">
           <h5>Dashboard Error</h5>
           <p>{error}</p>
+
           <button
             className="btn btn-primary"
             onClick={() => window.location.reload()}
@@ -302,7 +351,9 @@ export default function AdminDashboard() {
   const cards: DashboardCard[] = [
     {
       title: "Total Wallet",
-      value: `৳ ${Number(dashboard.wallet || 0).toLocaleString("en-BD")}`,
+      value: `৳ ${Number(
+        dashboard.wallet || 0
+      ).toLocaleString("en-BD")}`,
       icon: "💰",
       color: "success",
     },
@@ -319,21 +370,33 @@ export default function AdminDashboard() {
       color: "info",
     },
     {
+      title: "Pending Bookings",
+      value: dashboard.pending_bookings ?? 0,
+      icon: "⏳",
+      color: "warning",
+    },
+    {
       title: "Confirmed Bookings",
       value: dashboard.confirmed_bookings ?? 0,
       icon: "✅",
       color: "success",
     },
     {
-      title: "Cancelled Bookings",
-      value: dashboard.cancelled_bookings ?? 0,
+      title: "Rejected Bookings",
+      value: dashboard.rejected_bookings ?? 0,
       icon: "❌",
       color: "danger",
     },
     {
+      title: "Cancelled Bookings",
+      value: dashboard.cancelled_bookings ?? 0,
+      icon: "🚫",
+      color: "secondary",
+    },
+    {
       title: "Pending Recharge",
       value: dashboard.pending_recharge ?? 0,
-      icon: "⏳",
+      icon: "💳",
       color: "warning",
     },
   ];
@@ -373,6 +436,20 @@ export default function AdminDashboard() {
     },
   ];
 
+  const getBookingStatusClass = (status?: string | null) => {
+    switch ((status || "").toLowerCase()) {
+      case "confirmed":
+        return "badge bg-success";
+      case "pending":
+        return "badge bg-warning text-dark";
+      case "rejected":
+      case "cancelled":
+        return "badge bg-danger";
+      default:
+        return "badge bg-secondary";
+    }
+  };
+
   return (
     <div className="container-fluid py-4">
       {/* Header */}
@@ -384,7 +461,10 @@ export default function AdminDashboard() {
           </p>
         </div>
 
-        <button className="btn btn-outline-danger" onClick={handleLogout}>
+        <button
+          className="btn btn-outline-danger"
+          onClick={handleLogout}
+        >
           Logout
         </button>
       </div>
@@ -392,16 +472,24 @@ export default function AdminDashboard() {
       {/* Main Dashboard Cards */}
       <div className="row g-3">
         {cards.map((card) => (
-          <div className="col-xl-4 col-md-6" key={card.title}>
+          <div
+            className="col-xl-3 col-md-6"
+            key={card.title}
+          >
             <div className="card shadow-sm border-0 h-100">
               <div className="card-body">
                 <div className="d-flex justify-content-between align-items-center">
                   <div>
-                    <h6 className="text-muted mb-2">{card.title}</h6>
-                    <h3 className={`fw-bold text-${card.color} mb-0`}>
+                    <h6 className="text-muted mb-2">
+                      {card.title}
+                    </h6>
+                    <h3
+                      className={`fw-bold text-${card.color} mb-0`}
+                    >
                       {card.value}
                     </h3>
                   </div>
+
                   <div className="fs-1">{card.icon}</div>
                 </div>
               </div>
@@ -412,7 +500,9 @@ export default function AdminDashboard() {
 
       {/* Group Fare Summary */}
       <div className="mt-5 mb-3">
-        <h4 className="fw-bold mb-1">Group Fare Management</h4>
+        <h4 className="fw-bold mb-1">
+          Group Fare Management
+        </h4>
         <p className="text-muted mb-0">
           Group Fare offers and agent booking requests overview.
         </p>
@@ -420,16 +510,24 @@ export default function AdminDashboard() {
 
       <div className="row g-3">
         {groupFareCards.map((card) => (
-          <div className="col-xl-4 col-md-6" key={card.title}>
+          <div
+            className="col-xl-4 col-md-6"
+            key={card.title}
+          >
             <div className="card shadow-sm border-0 h-100">
               <div className="card-body">
                 <div className="d-flex justify-content-between align-items-center">
                   <div>
-                    <h6 className="text-muted mb-2">{card.title}</h6>
-                    <h3 className={`fw-bold text-${card.color} mb-0`}>
+                    <h6 className="text-muted mb-2">
+                      {card.title}
+                    </h6>
+                    <h3
+                      className={`fw-bold text-${card.color} mb-0`}
+                    >
                       {card.value}
                     </h3>
                   </div>
+
                   <div className="fs-1">{card.icon}</div>
                 </div>
               </div>
@@ -452,7 +550,9 @@ export default function AdminDashboard() {
         <div className="col-md-6">
           <button
             className="btn btn-outline-success w-100 py-3"
-            onClick={() => router.push("/admin/group-fare-requests")}
+            onClick={() =>
+              router.push("/admin/group-fare-requests")
+            }
           >
             📋 Manage Group Fare Requests
           </button>
@@ -463,7 +563,10 @@ export default function AdminDashboard() {
       <div className="card shadow-sm border-0 mt-4">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-3">
-            <h5 className="fw-bold mb-0">Recent Bookings</h5>
+            <h5 className="fw-bold mb-0">
+              Recent Bookings
+            </h5>
+
             <span className="badge bg-primary">
               {recentBookings.length} Bookings
             </span>
@@ -493,34 +596,45 @@ export default function AdminDashboard() {
                   {recentBookings.map((booking) => (
                     <tr key={booking.id}>
                       <td>{booking.id}</td>
-                      <td className="fw-semibold">{booking.pnr || "-"}</td>
-                      <td>{booking.passenger_name || "-"}</td>
-                      <td>{booking.ticket_number || "-"}</td>
+
+                      <td className="fw-semibold">
+                        {booking.pnr || "-"}
+                      </td>
+
+                      <td>
+                        {booking.passenger_name || "-"}
+                      </td>
+
+                      <td>
+                        {booking.ticket_number || "-"}
+                      </td>
+
                       <td>
                         ৳{" "}
-                        {Number(booking.total_amount || 0).toLocaleString(
-                          "en-BD"
-                        )}
+                        {Number(
+                          booking.total_amount || 0
+                        ).toLocaleString("en-BD")}
                       </td>
-                      <td>{booking.payment_status || "-"}</td>
+
+                      <td>
+                        {booking.payment_status || "-"}
+                      </td>
+
                       <td>
                         <span
-                          className={
-                            booking.booking_status === "Confirmed"
-                              ? "badge bg-success"
-                              : booking.booking_status === "Cancelled"
-                                ? "badge bg-danger"
-                                : "badge bg-warning text-dark"
-                          }
+                          className={getBookingStatusClass(
+                            booking.booking_status
+                          )}
                         >
                           {booking.booking_status || "-"}
                         </span>
                       </td>
+
                       <td>
                         {booking.created_at
                           ? new Date(
                               booking.created_at
-                            ).toLocaleDateString()
+                            ).toLocaleDateString("en-GB")
                           : "-"}
                       </td>
                     </tr>
@@ -534,7 +648,10 @@ export default function AdminDashboard() {
 
       {/* Admin Management Center */}
       <div className="mt-5 mb-3">
-        <h4 className="fw-bold mb-1">Admin Management Center</h4>
+        <h4 className="fw-bold mb-1">
+          Admin Management Center
+        </h4>
+
         <p className="text-muted mb-0">
           Access all Air Fly International management sections from here.
         </p>
@@ -542,13 +659,20 @@ export default function AdminDashboard() {
 
       <div className="row g-3">
         {adminMenu.map((item) => (
-          <div className="col-xl-4 col-md-6" key={item.path}>
+          <div
+            className="col-xl-4 col-md-6"
+            key={item.path}
+          >
             <div className="card shadow-sm border-0 h-100">
               <div className="card-body d-flex flex-column">
                 <div className="d-flex align-items-center gap-3 mb-3">
                   <div className="fs-2">{item.icon}</div>
+
                   <div>
-                    <h6 className="fw-bold mb-1">{item.title}</h6>
+                    <h6 className="fw-bold mb-1">
+                      {item.title}
+                    </h6>
+
                     <p className="text-muted small mb-0">
                       {item.description}
                     </p>
