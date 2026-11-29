@@ -208,7 +208,6 @@ export default function AdminVisaRequestsPage() {
       );
 
       setTotal(Number(pagination.total ?? rows.length));
-
     } catch (err) {
       setRequests([]);
       setTotal(0);
@@ -224,8 +223,15 @@ export default function AdminVisaRequestsPage() {
     }
   }, [page, statusFilter, search, getHeaders]);
 
+  // Build fix: defer the data-loading call outside the effect body.
   useEffect(() => {
-    void loadRequests();
+    const timer = window.setTimeout(() => {
+      void loadRequests();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadRequests]);
 
   const handleSearch = () => {
@@ -303,7 +309,6 @@ export default function AdminVisaRequestsPage() {
       setAdminNote("");
 
       await loadRequests();
-
     } catch (err) {
       setError(
         err instanceof Error
