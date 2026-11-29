@@ -117,7 +117,7 @@ export default function VisaPage() {
         setSelectedCountry("");
         setSelectedVisaId("");
       }
-    } catch (err) {
+    } catch (err: unknown) {
       setError(
         err instanceof Error
           ? err.message
@@ -129,7 +129,13 @@ export default function VisaPage() {
   }, []);
 
   useEffect(() => {
-    void loadVisaInformation();
+    const timer = window.setTimeout(() => {
+      void loadVisaInformation();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadVisaInformation]);
 
   const handleCountryChange = (country: string) => {
@@ -278,7 +284,7 @@ export default function VisaPage() {
       if (fileInput) {
         fileInput.value = "";
       }
-    } catch (err) {
+    } catch (err: unknown) {
       setError(
         err instanceof Error
           ? err.message
