@@ -105,7 +105,13 @@ export default function AdminGroupFareRequestsPage() {
   }, [router]);
 
   useEffect(() => {
-    void loadRequests();
+    const timer = window.setTimeout(() => {
+      void loadRequests();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadRequests]);
 
   const formatDate = (date?: string | null) => {
