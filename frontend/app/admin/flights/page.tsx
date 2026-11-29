@@ -370,8 +370,7 @@ export default function AdminFlightsPage() {
         setBusinessFare={setBusinessFare}
         availableSeats={availableSeats}
         setAvailableSeats={setAvailableSeats}
-        onSubmit={saveFlight}
-        saving={saving}
+        saveFlight={saveFlight}
       />
 
       <FlightTable
