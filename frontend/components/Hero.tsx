@@ -1,12 +1,16 @@
+import Image from "next/image";
+
 export default function Hero() {
   return (
     <section className="hero">
       <div className="container text-center">
-        <img
+        <Image
           src="/images/logo.jpg"
           alt="AIR FLY INTERNATIONAL"
+          width={150}
+          height={150}
           className="img-fluid mb-4 mx-auto d-block"
-          style={{ width: "150px" }}
+          priority
         />
 
         <h1 className="display-3 fw-bold">
