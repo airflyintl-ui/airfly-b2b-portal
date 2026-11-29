@@ -1,9 +1,9 @@
+
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import API from "@/services/api";
-
 
 interface Flight {
   id: number;
@@ -23,7 +23,7 @@ interface Booking {
   id: number;
   agent_id: number;
   flight_id: number;
-  pnr: string;
+  pnr: string | null;
   passenger_name: string;
   passport: string;
   nationality?: string;
@@ -37,7 +37,7 @@ interface Booking {
   children?: number;
   infants?: number;
   total_amount: string | number;
-  ticket_number?: string;
+  ticket_number?: string | null;
   payment_status?: string;
   booking_status?: string;
   remarks?: string | null;
@@ -46,15 +46,15 @@ interface Booking {
   flight?: Flight;
 }
 
+const API_BASE = API.replace(/\/+$/, "");
+
 export default function BookingsPage() {
   const router = useRouter();
 
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
   const [wallet, setWallet] = useState<string | number>("0");
-
   const [selectedBooking, setSelectedBooking] =
     useState<Booking | null>(null);
 
@@ -74,28 +74,21 @@ export default function BookingsPage() {
     setError("");
 
     try {
-      const response = await fetch(`${API}/bookings`, {
+      const response = await fetch(`${API_BASE}/bookings`, {
         method: "GET",
-
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
         },
-
         cache: "no-store",
       });
 
       const data = await response.json();
 
-      console.log("BOOKINGS RESPONSE:", data);
-
       if (response.status === 401) {
         localStorage.removeItem("token");
-
         alert("Session expired. Please login again.");
-
         router.push("/login");
-
         return;
       }
 
@@ -106,18 +99,31 @@ export default function BookingsPage() {
       }
 
       if (data.success) {
-        setBookings(data.bookings || []);
+        const bookingList = Array.isArray(data.bookings)
+          ? data.bookings
+          : [];
+
+        setBookings(bookingList);
+
+        // Update selected booking after refresh.
+        setSelectedBooking((current) => {
+          if (!current) return null;
+
+          return (
+            bookingList.find(
+              (booking: Booking) => booking.id === current.id
+            ) || null
+          );
+        });
       } else {
         setBookings([]);
-        setError(
-          data.message || "No bookings found."
-        );
+        setError(data.message || "No bookings found.");
       }
     } catch (err) {
       console.error("Fetch bookings error:", err);
 
       setError(
-        "Unable to connect with Laravel API. Please make sure backend is running on port 8090."
+        "Unable to connect with Laravel API. Please check the backend connection."
       );
     } finally {
       setLoading(false);
@@ -147,15 +153,13 @@ export default function BookingsPage() {
 
     try {
       const response = await fetch(
-        `${API}/wallet/statement`,
+        `${API_BASE}/wallet/statement`,
         {
           method: "GET",
-
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${token}`,
           },
-
           cache: "no-store",
         }
       );
@@ -163,10 +167,10 @@ export default function BookingsPage() {
       const data = await response.json();
 
       if (response.ok && data.success) {
-        setWallet(data.wallet || "0");
+        setWallet(data.wallet ?? "0");
       }
-    } catch (error) {
-      console.error("Wallet error:", error);
+    } catch (err) {
+      console.error("Wallet error:", err);
     }
   }, []);
 
@@ -182,44 +186,42 @@ export default function BookingsPage() {
   // FORMAT DATE
   // =========================================================
 
-  const formatDate = (date?: string) => {
+  const formatDate = (date?: string | null) => {
     if (!date) return "N/A";
 
-    try {
-      return new Date(date).toLocaleDateString(
-        "en-GB",
-        {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        }
-      );
-    } catch {
+    const parsedDate = new Date(date);
+
+    if (Number.isNaN(parsedDate.getTime())) {
       return "N/A";
     }
+
+    return parsedDate.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
   };
 
   // =========================================================
   // FORMAT DATETIME
   // =========================================================
 
-  const formatDateTime = (date?: string) => {
+  const formatDateTime = (date?: string | null) => {
     if (!date) return "N/A";
 
-    try {
-      return new Date(date).toLocaleString(
-        "en-GB",
-        {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        }
-      );
-    } catch {
+    const parsedDate = new Date(date);
+
+    if (Number.isNaN(parsedDate.getTime())) {
       return "N/A";
     }
+
+    return parsedDate.toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   };
 
   // =========================================================
@@ -240,9 +242,17 @@ export default function BookingsPage() {
 
   // =========================================================
   // INVOICE / TICKET
+  // Only Confirmed bookings can open ticket invoice.
   // =========================================================
 
   const openInvoice = async (booking: Booking) => {
+    if (booking.booking_status?.toLowerCase() !== "confirmed") {
+      alert(
+        "Ticket / Invoice is available only after Admin approval."
+      );
+      return;
+    }
+
     const token = localStorage.getItem("token");
 
     if (!token) {
@@ -252,33 +262,32 @@ export default function BookingsPage() {
 
     try {
       const response = await fetch(
-        `${API}/bookings/${booking.id}/invoice`,
+        `${API_BASE}/bookings/${booking.id}/invoice`,
         {
           method: "GET",
-
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${token}`,
           },
+          cache: "no-store",
         }
       );
 
       if (response.status === 401) {
         localStorage.removeItem("token");
-
         alert("Session expired. Please login again.");
-
         router.push("/login");
-
         return;
       }
 
-      /*
-       * Backend may return JSON or HTML/PDF.
-       *
-       * If it returns JSON, show it in console.
-       * Otherwise open the endpoint in a new tab.
-       */
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+
+        alert(
+          data.message || "Unable to generate invoice."
+        );
+        return;
+      }
 
       const contentType =
         response.headers.get("content-type") || "";
@@ -286,50 +295,31 @@ export default function BookingsPage() {
       if (contentType.includes("application/json")) {
         const data = await response.json();
 
-        console.log("INVOICE RESPONSE:", data);
-
         if (data.success === false) {
           alert(
-            data.message ||
-              "Unable to generate invoice."
+            data.message || "Unable to generate invoice."
           );
-
           return;
         }
 
-        alert(
-          "Invoice API is working successfully."
-        );
-
+        alert("Invoice API is working successfully.");
         return;
       }
 
       const blob = await response.blob();
-
       const url = window.URL.createObjectURL(blob);
 
       window.open(url, "_blank");
 
-      setTimeout(() => {
+      window.setTimeout(() => {
         window.URL.revokeObjectURL(url);
       }, 10000);
-    } catch (error) {
-      console.error("Invoice error:", error);
-
-      /*
-       * Fallback:
-       * Open invoice endpoint directly.
-       */
-
-      window.open(
-        `${API}/bookings/${booking.id}/invoice`,
-        "_blank"
-      );
+    } catch (err) {
+      console.error("Invoice error:", err);
+      alert("Unable to connect with invoice service.");
     }
   };
 
- 
- 
   // =========================================================
   // PROFESSIONAL INVOICE / PRINT BOOKING
   // =========================================================
@@ -344,11 +334,12 @@ export default function BookingsPage() {
     );
 
     if (!printWindow) {
-      alert("Popup blocked. Please allow popups for this website.");
+      alert(
+        "Popup blocked. Please allow popups for this website."
+      );
       return;
     }
 
-    // Safely escape dynamic HTML values
     const esc = (value: unknown) =>
       String(value ?? "N/A").replace(/[&<>"']/g, (char) => {
         const entities: Record<string, string> = {
@@ -358,6 +349,7 @@ export default function BookingsPage() {
           '"': "&quot;",
           "'": "&#39;",
         };
+
         return entities[char];
       });
 
@@ -367,27 +359,60 @@ export default function BookingsPage() {
         maximumFractionDigits: 2,
       });
 
-    const cancelled =
-      ["cancelled", "canceled"].includes(
-        booking.booking_status?.toLowerCase() || ""
-      );
+    const bookingStatus =
+      booking.booking_status?.toLowerCase() || "";
 
-    const refunded =
-      booking.payment_status?.toLowerCase() === "refunded";
+    const paymentStatus =
+      booking.payment_status?.toLowerCase() || "";
 
-    const watermark =
-      cancelled || refunded
-        ? cancelled && refunded
-          ? "CANCELLED / REFUNDED"
-          : cancelled
-          ? "CANCELLED"
-          : "REFUNDED"
-        : "";
+    const cancelled = [
+      "cancelled",
+      "canceled",
+    ].includes(bookingStatus);
 
-    const invoiceRef = `AFI-${booking.id}-${booking.pnr || "BOOKING"}`;
+    const rejected = bookingStatus === "rejected";
+    const pending = bookingStatus === "pending";
+    const refunded = paymentStatus === "refunded";
+
+    const watermark = rejected
+      ? "REJECTED"
+      : pending
+      ? "PENDING APPROVAL"
+      : cancelled && refunded
+      ? "CANCELLED / REFUNDED"
+      : cancelled
+      ? "CANCELLED"
+      : refunded
+      ? "REFUNDED"
+      : "";
+
+    const invoiceRef = `AFI-${booking.id}-${booking.pnr || "PENDING"}`;
 
     const logoUrl =
       "https://raw.githubusercontent.com/airflyintl-ui/airfly-b2b-portal/main/frontend/public/images/logo.jpg";
+
+    const statusClass = (status?: string) => {
+      const value = status?.toLowerCase() || "";
+
+      if (value === "confirmed" || value === "paid") {
+        return "confirmed";
+      }
+
+      if (value === "pending" || value === "unpaid") {
+        return "pending";
+      }
+
+      if (
+        value === "rejected" ||
+        value === "cancelled" ||
+        value === "canceled" ||
+        value === "refunded"
+      ) {
+        return "cancelled";
+      }
+
+      return "";
+    };
 
     printWindow.document.write(`
       <!DOCTYPE html>
@@ -395,7 +420,7 @@ export default function BookingsPage() {
       <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title>Air Fly Invoice - ${esc(booking.pnr)}</title>
+        <title>Air Fly Booking - ${esc(booking.pnr || booking.id)}</title>
 
         <style>
           * {
@@ -491,6 +516,7 @@ export default function BookingsPage() {
 
           .status-row {
             display: flex;
+            flex-wrap: wrap;
             gap: 10px;
             margin: 22px 0;
           }
@@ -504,17 +530,19 @@ export default function BookingsPage() {
             background: #e8edf3;
           }
 
-          .status.cancelled,
-          .status.canceled,
-          .status.refunded {
+          .status.cancelled {
             background: #fee2e2;
             color: #b91c1c;
           }
 
-          .status.confirmed,
-          .status.paid {
+          .status.confirmed {
             background: #dcfce7;
             color: #166534;
+          }
+
+          .status.pending {
+            background: #fef3c7;
+            color: #92400e;
           }
 
           .section {
@@ -646,13 +674,14 @@ export default function BookingsPage() {
 
       <body>
         <div class="invoice">
-
-          ${watermark ? `<div class="watermark">${esc(watermark)}</div>` : ""}
+          ${
+            watermark
+              ? `<div class="watermark">${esc(watermark)}</div>`
+              : ""
+          }
 
           <div class="content">
-
             <div class="header">
-
               <div class="brand-row">
                 <img
                   id="invoice-logo"
@@ -668,21 +697,20 @@ export default function BookingsPage() {
               </div>
 
               <div class="invoice-title">
-                <h2>INVOICE</h2>
+                <h2>BOOKING DOCUMENT</h2>
                 <p>Document Ref: ${esc(invoiceRef)}</p>
                 <p>Booking Date: ${esc(formatDate(booking.created_at))}</p>
-                <p>PNR: <strong>${esc(booking.pnr)}</strong></p>
+                <p>PNR: <strong>${esc(booking.pnr || "Pending Approval")}</strong></p>
               </div>
-
             </div>
 
             <div class="status-row">
-              <span class="status ${esc(booking.payment_status?.toLowerCase())}">
-                Payment: ${esc(booking.payment_status)}
+              <span class="status ${statusClass(booking.payment_status)}">
+                Payment: ${esc(booking.payment_status || "Pending")}
               </span>
 
-              <span class="status ${esc(booking.booking_status?.toLowerCase())}">
-                Booking: ${esc(booking.booking_status)}
+              <span class="status ${statusClass(booking.booking_status)}">
+                Booking: ${esc(booking.booking_status || "Pending")}
               </span>
             </div>
 
@@ -747,7 +775,7 @@ export default function BookingsPage() {
 
                 <div class="field">
                   <label>Ticket Number</label>
-                  <strong>${esc(booking.ticket_number)}</strong>
+                  <strong>${esc(booking.ticket_number || "Not Issued")}</strong>
                 </div>
 
                 <div class="field">
@@ -793,7 +821,7 @@ export default function BookingsPage() {
 
                 <div class="field">
                   <label>PNR</label>
-                  <strong>${esc(booking.pnr)}</strong>
+                  <strong>${esc(booking.pnr || "Not Generated")}</strong>
                 </div>
               </div>
 
@@ -810,26 +838,32 @@ export default function BookingsPage() {
               </div>
             </div>
 
-            ${
-              watermark
-                ? `<div class="note">
-                    <strong>IMPORTANT NOTICE:</strong>
-                    This booking is ${esc(watermark)}.
-                    This document is for booking and payment record purposes only.
-                    It is not a valid travel ticket.
-                  </div>`
-                : `<div class="note">
-                    Please verify passenger and flight details before travel.
-                    This invoice alone does not confirm ticket issuance.
-                  </div>`
-            }
+            <div class="note">
+              ${
+                pending
+                  ? `<strong>ADMIN APPROVAL REQUIRED:</strong>
+                     This is a pending booking request.
+                     No wallet deduction, PNR or ticket has been generated.
+                     Final confirmation is subject to Admin approval.`
+                  : rejected
+                  ? `<strong>BOOKING REJECTED:</strong>
+                     This booking request was rejected by Admin.
+                     No ticket has been issued.`
+                  : watermark
+                  ? `<strong>IMPORTANT NOTICE:</strong>
+                     This booking is ${esc(watermark)}.
+                     This document is not a valid travel ticket.`
+                  : `<strong>IMPORTANT:</strong>
+                     Please verify passenger and flight details before travel.
+                     This document alone does not replace airline-issued travel documents.`
+              }
+            </div>
 
             <div class="footer">
               <strong>AIR FLY INTERNATIONAL</strong><br />
               Generated from Air Fly International B2B Portal<br />
               This is a computer-generated document.
             </div>
-
           </div>
         </div>
 
@@ -860,11 +894,8 @@ export default function BookingsPage() {
   // STATUS BADGE
   // =========================================================
 
-  const getStatusBadge = (
-    status?: string
-  ) => {
-    const value =
-      status?.toLowerCase() || "";
+  const getStatusBadge = (status?: string) => {
+    const value = status?.toLowerCase() || "";
 
     if (
       value === "confirmed" ||
@@ -884,7 +915,9 @@ export default function BookingsPage() {
     if (
       value === "cancelled" ||
       value === "canceled" ||
-      value === "failed"
+      value === "rejected" ||
+      value === "failed" ||
+      value === "refunded"
     ) {
       return "bg-danger";
     }
@@ -899,9 +932,7 @@ export default function BookingsPage() {
   if (loading) {
     return (
       <div className="container py-5">
-
         <div className="text-center py-5">
-
           <div
             className="spinner-border text-primary"
             role="status"
@@ -910,9 +941,7 @@ export default function BookingsPage() {
           <h5 className="mt-3">
             Loading bookings...
           </h5>
-
         </div>
-
       </div>
     );
   }
@@ -921,17 +950,32 @@ export default function BookingsPage() {
   // PAGE
   // =========================================================
 
+  const pendingCount = bookings.filter(
+    (booking) =>
+      booking.booking_status?.toLowerCase() === "pending"
+  ).length;
+
+  const confirmedCount = bookings.filter(
+    (booking) =>
+      booking.booking_status?.toLowerCase() === "confirmed"
+  ).length;
+
+  const rejectedCount = bookings.filter(
+    (booking) =>
+      booking.booking_status?.toLowerCase() === "rejected"
+  ).length;
+
+  const cancelledCount = bookings.filter(
+    (booking) =>
+      booking.booking_status?.toLowerCase() === "cancelled"
+  ).length;
+
   return (
     <div className="container-fluid py-4 px-3 px-md-4">
-
-      {/* =====================================================
-          HEADER
-      ===================================================== */}
+      {/* HEADER */}
 
       <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-4 gap-3">
-
         <div>
-
           <h2 className="fw-bold mb-1">
             My Bookings
           </h2>
@@ -939,15 +983,16 @@ export default function BookingsPage() {
           <p className="text-muted mb-0">
             View and manage your flight bookings
           </p>
-
         </div>
 
         <div className="d-flex gap-2">
-
           <button
             type="button"
             className="btn btn-outline-primary"
-            onClick={fetchBookings}
+            onClick={() => {
+              void fetchBookings();
+              void fetchWallet();
+            }}
           >
             ↻ Refresh
           </button>
@@ -955,138 +1000,113 @@ export default function BookingsPage() {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() =>
-              router.push("/flight-search")
-            }
+            onClick={() => router.push("/flight-search")}
           >
             + Book Flight
           </button>
-
         </div>
-
       </div>
 
-
-      {/* =====================================================
-          SUMMARY CARDS
-      ===================================================== */}
+      {/* SUMMARY CARDS */}
 
       <div className="row g-3 mb-4">
-
-        <div className="col-md-4">
-
+        <div className="col-6 col-lg-3">
           <div className="card border-0 shadow-sm h-100">
-
             <div className="card-body">
-
               <div className="text-muted small">
                 Total Bookings
               </div>
-
               <div className="fs-3 fw-bold">
                 {bookings.length}
               </div>
-
             </div>
-
           </div>
-
         </div>
 
-
-        <div className="col-md-4">
-
+        <div className="col-6 col-lg-3">
           <div className="card border-0 shadow-sm h-100">
-
             <div className="card-body">
+              <div className="text-muted small">
+                Pending Approval
+              </div>
+              <div className="fs-3 fw-bold text-warning">
+                {pendingCount}
+              </div>
+            </div>
+          </div>
+        </div>
 
+        <div className="col-6 col-lg-3">
+          <div className="card border-0 shadow-sm h-100">
+            <div className="card-body">
               <div className="text-muted small">
                 Confirmed Bookings
               </div>
-
               <div className="fs-3 fw-bold text-success">
-
-                {
-                  bookings.filter(
-                    (booking) =>
-                      booking.booking_status?.toLowerCase() ===
-                      "confirmed"
-                  ).length
-                }
-
+                {confirmedCount}
               </div>
-
             </div>
-
           </div>
-
         </div>
 
-
-        <div className="col-md-4">
-
+        <div className="col-6 col-lg-3">
           <div className="card border-0 shadow-sm h-100">
-
             <div className="card-body">
-
               <div className="text-muted small">
                 Wallet Balance
               </div>
-
               <div className="fs-3 fw-bold text-primary">
-
-                ৳{" "}
-                {Number(wallet || 0).toLocaleString()}
-
+                ৳ {Number(wallet || 0).toLocaleString("en-BD")}
               </div>
-
             </div>
-
           </div>
-
         </div>
-
       </div>
 
+      {/* STATUS SUMMARY */}
 
-      {/* =====================================================
-          ERROR
-      ===================================================== */}
+      <div className="d-flex flex-wrap gap-2 mb-4">
+        <span className="badge bg-warning text-dark p-2">
+          Pending: {pendingCount}
+        </span>
+
+        <span className="badge bg-success p-2">
+          Confirmed: {confirmedCount}
+        </span>
+
+        <span className="badge bg-danger p-2">
+          Rejected: {rejectedCount}
+        </span>
+
+        <span className="badge bg-secondary p-2">
+          Cancelled: {cancelledCount}
+        </span>
+      </div>
+
+      {/* ERROR */}
 
       {error && (
-
         <div
           className="alert alert-danger d-flex justify-content-between align-items-center"
           role="alert"
         >
-
-          <span>
-            {error}
-          </span>
+          <span>{error}</span>
 
           <button
             type="button"
             className="btn btn-sm btn-danger"
-            onClick={fetchBookings}
+            onClick={() => void fetchBookings()}
           >
             Retry
           </button>
-
         </div>
-
       )}
 
-
-      {/* =====================================================
-          BOOKINGS TABLE
-      ===================================================== */}
+      {/* BOOKINGS TABLE */}
 
       <div className="card border-0 shadow-sm">
-
         <div className="card-header bg-white py-3">
-
           <div className="d-flex justify-content-between align-items-center">
-
             <h5 className="mb-0 fw-bold">
               Booking History
             </h5>
@@ -1095,23 +1115,13 @@ export default function BookingsPage() {
               {bookings.length} Booking
               {bookings.length !== 1 ? "s" : ""}
             </span>
-
           </div>
-
         </div>
 
-
         <div className="card-body p-0">
-
           {bookings.length === 0 ? (
-
             <div className="text-center py-5">
-
-              <div
-                style={{
-                  fontSize: "50px",
-                }}
-              >
+              <div style={{ fontSize: "50px" }}>
                 ✈️
               </div>
 
@@ -1126,327 +1136,226 @@ export default function BookingsPage() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() =>
-                  router.push("/flight-search")
-                }
+                onClick={() => router.push("/flight-search")}
               >
                 Search Flights
               </button>
-
             </div>
-
           ) : (
-
             <div className="table-responsive">
-
               <table className="table table-hover align-middle mb-0">
-
                 <thead className="table-light">
-
                   <tr>
-
-                    <th className="px-3">
-                      PNR
-                    </th>
-
-                    <th>
-                      Passenger
-                    </th>
-
-                    <th>
-                      Flight
-                    </th>
-
-                    <th>
-                      Route
-                    </th>
-
-                    <th>
-                      Departure
-                    </th>
-
-                    <th>
-                      Amount
-                    </th>
-
-                    <th>
-                      Payment
-                    </th>
-
-                    <th>
-                      Status
-                    </th>
-
-                    <th className="text-center">
-                      Action
-                    </th>
-
+                    <th className="px-3">PNR</th>
+                    <th>Passenger</th>
+                    <th>Flight</th>
+                    <th>Route</th>
+                    <th>Departure</th>
+                    <th>Amount</th>
+                    <th>Payment</th>
+                    <th>Status</th>
+                    <th className="text-center">Action</th>
                   </tr>
-
                 </thead>
 
-
                 <tbody>
+                  {bookings.map((booking) => {
+                    const flight = booking.flight;
 
-                  {bookings.map(
-                    (booking) => {
+                    const isConfirmed =
+                      booking.booking_status?.toLowerCase() ===
+                      "confirmed";
 
-                      const flight =
-                        booking.flight;
+                    return (
+                      <tr key={booking.id}>
+                        {/* PNR */}
 
-                      return (
+                        <td className="px-3">
+                          <strong
+                            className={
+                              isConfirmed
+                                ? "text-primary"
+                                : "text-muted"
+                            }
+                          >
+                            {booking.pnr || "PENDING"}
+                          </strong>
 
-                        <tr
-                          key={booking.id}
-                        >
+                          <div className="small text-muted">
+                            #{booking.id}
+                          </div>
+                        </td>
 
-                          {/* PNR */}
+                        {/* PASSENGER */}
 
-                          <td className="px-3">
+                        <td>
+                          <div className="fw-semibold">
+                            {booking.passenger_name}
+                          </div>
 
-                            <strong className="text-primary">
-                              {booking.pnr ||
-                                "N/A"}
-                            </strong>
+                          <div className="small text-muted">
+                            {booking.passport}
+                          </div>
+                        </td>
 
-                            <div className="small text-muted">
-                              #{booking.id}
+                        {/* FLIGHT */}
+
+                        <td>
+                          <strong>
+                            {flight?.flight_no || "N/A"}
+                          </strong>
+                        </td>
+
+                        {/* ROUTE */}
+
+                        <td>
+                          <span className="fw-semibold">
+                            {flight?.from || "N/A"}
+                          </span>
+
+                          <span className="mx-1 text-muted">
+                            →
+                          </span>
+
+                          <span className="fw-semibold">
+                            {flight?.to || "N/A"}
+                          </span>
+                        </td>
+
+                        {/* DEPARTURE */}
+
+                        <td>
+                          {formatDate(flight?.departure_time)}
+
+                          <div className="small text-muted">
+                            {flight?.departure_time
+                              ? new Date(
+                                  flight.departure_time
+                                ).toLocaleTimeString("en-GB", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })
+                              : "N/A"}
+                          </div>
+                        </td>
+
+                        {/* AMOUNT */}
+
+                        <td>
+                          <strong>
+                            ৳{" "}
+                            {Number(
+                              booking.total_amount || 0
+                            ).toLocaleString("en-BD")}
+                          </strong>
+                        </td>
+
+                        {/* PAYMENT */}
+
+                        <td>
+                          <span
+                            className={`badge ${getStatusBadge(
+                              booking.payment_status
+                            )}`}
+                          >
+                            {booking.payment_status || "Pending"}
+                          </span>
+                        </td>
+
+                        {/* BOOKING STATUS */}
+
+                        <td>
+                          <span
+                            className={`badge ${getStatusBadge(
+                              booking.booking_status
+                            )}`}
+                          >
+                            {booking.booking_status || "N/A"}
+                          </span>
+
+                          {booking.booking_status?.toLowerCase() ===
+                            "pending" && (
+                            <div className="small text-muted mt-1">
+                              Awaiting Admin
                             </div>
+                          )}
 
-                          </td>
-
-
-                          {/* PASSENGER */}
-
-                          <td>
-
-                            <div className="fw-semibold">
-                              {
-                                booking.passenger_name
-                              }
+                          {booking.booking_status?.toLowerCase() ===
+                            "rejected" && (
+                            <div className="small text-danger mt-1">
+                              Not Approved
                             </div>
+                          )}
+                        </td>
 
-                            <div className="small text-muted">
-                              {
-                                booking.passport
-                              }
-                            </div>
+                        {/* ACTION */}
 
-                          </td>
-
-
-                          {/* FLIGHT */}
-
-                          <td>
-
-                            <strong>
-                              {flight?.flight_no ||
-                                "N/A"}
-                            </strong>
-
-                          </td>
-
-
-                          {/* ROUTE */}
-
-                          <td>
-
-                            <span className="fw-semibold">
-                              {flight?.from ||
-                                "N/A"}
-                            </span>
-
-                            <span className="mx-1 text-muted">
-                              →
-                            </span>
-
-                            <span className="fw-semibold">
-                              {flight?.to ||
-                                "N/A"}
-                            </span>
-
-                          </td>
-
-
-                          {/* DEPARTURE */}
-
-                          <td>
-
-                            {formatDate(
-                              flight?.departure_time
-                            )}
-
-                            <div className="small text-muted">
-
-                              {flight?.departure_time
-                                ? new Date(
-                                    flight.departure_time
-                                  ).toLocaleTimeString(
-                                    "en-GB",
-                                    {
-                                      hour: "2-digit",
-                                      minute:
-                                        "2-digit",
-                                    }
-                                  )
-                                : "N/A"}
-
-                            </div>
-
-                          </td>
-
-
-                          {/* AMOUNT */}
-
-                          <td>
-
-                            <strong>
-                              ৳{" "}
-                              {Number(
-                                booking.total_amount ||
-                                  0
-                              ).toLocaleString()}
-                            </strong>
-
-                          </td>
-
-
-                          {/* PAYMENT */}
-
-                          <td>
-
-                            <span
-                              className={`badge ${getStatusBadge(
-                                booking.payment_status
-                              )}`}
+                        <td className="text-center">
+                          <div className="btn-group">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-primary"
+                              title="View Booking"
+                              onClick={() => viewBooking(booking)}
                             >
-                              {
-                                booking.payment_status ||
-                                  "N/A"
+                              View
+                            </button>
+
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-success"
+                              title={
+                                isConfirmed
+                                  ? "Ticket / Invoice"
+                                  : "Available after Admin approval"
                               }
-                            </span>
-
-                          </td>
-
-
-                          {/* BOOKING STATUS */}
-
-                          <td>
-
-                            <span
-                              className={`badge ${getStatusBadge(
-                                booking.booking_status
-                              )}`}
+                              disabled={!isConfirmed}
+                              onClick={() => void openInvoice(booking)}
                             >
-                              {
-                                booking.booking_status ||
-                                  "N/A"
-                              }
-                            </span>
+                              Ticket
+                            </button>
 
-                          </td>
-
-
-                          {/* ACTION */}
-
-                          <td className="text-center">
-
-                            <div className="btn-group">
-
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-primary"
-                                title="View Booking"
-                                onClick={() =>
-                                  viewBooking(
-                                    booking
-                                  )
-                                }
-                              >
-                                View
-                              </button>
-
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-success"
-                                title="Invoice / Ticket"
-                                onClick={() =>
-                                  openInvoice(
-                                    booking
-                                  )
-                                }
-                              >
-                                Ticket
-                              </button>
-
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-dark"
-                                title="Print Booking"
-                                onClick={() =>
-                                  printBooking(
-                                    booking
-                                  )
-                                }
-                              >
-                                Print
-                              </button>
-
-                            </div>
-
-                          </td>
-
-                        </tr>
-
-                      );
-                    }
-                  )}
-
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-dark"
+                              title="Print Booking"
+                              onClick={() => printBooking(booking)}
+                            >
+                              Print
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
-
               </table>
-
             </div>
-
           )}
-
         </div>
-
       </div>
 
-
-      {/* =====================================================
-          VIEW BOOKING MODAL
-      ===================================================== */}
+      {/* VIEW BOOKING MODAL */}
 
       {selectedBooking && (
-
         <div
           className="modal fade show d-block"
           tabIndex={-1}
           role="dialog"
           style={{
-            backgroundColor:
-              "rgba(0,0,0,0.55)",
+            backgroundColor: "rgba(0,0,0,0.55)",
           }}
           onClick={closeModal}
         >
-
           <div
             className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"
-            onClick={(e) =>
-              e.stopPropagation()
-            }
+            onClick={(event) => event.stopPropagation()}
           >
-
             <div className="modal-content">
-
               {/* MODAL HEADER */}
 
               <div className="modal-header">
-
                 <div>
-
                   <h5 className="modal-title fw-bold">
                     Booking Details
                   </h5>
@@ -1454,221 +1363,150 @@ export default function BookingsPage() {
                   <div className="text-muted small">
                     PNR:{" "}
                     <strong>
-                      {selectedBooking.pnr}
+                      {selectedBooking.pnr || "Pending Approval"}
                     </strong>
                   </div>
-
                 </div>
 
                 <button
                   type="button"
                   className="btn-close"
                   onClick={closeModal}
+                  aria-label="Close"
                 />
-
               </div>
-
 
               {/* MODAL BODY */}
 
               <div className="modal-body">
-
                 <div className="row g-3">
-
                   {/* PASSENGER */}
 
                   <div className="col-md-6">
-
                     <div className="card bg-light border-0 h-100">
-
                       <div className="card-body">
-
                         <h6 className="fw-bold mb-3">
                           Passenger Information
                         </h6>
 
                         <p className="mb-2">
                           <strong>Name:</strong>{" "}
-                          {
-                            selectedBooking.passenger_name
-                          }
+                          {selectedBooking.passenger_name}
                         </p>
 
                         <p className="mb-2">
                           <strong>Passport:</strong>{" "}
-                          {
-                            selectedBooking.passport
-                          }
+                          {selectedBooking.passport}
                         </p>
 
                         <p className="mb-2">
                           <strong>Nationality:</strong>{" "}
-                          {
-                            selectedBooking.nationality ||
-                              "N/A"
-                          }
+                          {selectedBooking.nationality || "N/A"}
                         </p>
 
                         <p className="mb-2">
                           <strong>Date of Birth:</strong>{" "}
-                          {formatDate(
-                            selectedBooking.date_of_birth
-                          )}
+                          {formatDate(selectedBooking.date_of_birth)}
                         </p>
 
                         <p className="mb-2">
                           <strong>Gender:</strong>{" "}
-                          {
-                            selectedBooking.gender ||
-                              "N/A"
-                          }
+                          {selectedBooking.gender || "N/A"}
                         </p>
 
                         <p className="mb-2">
                           <strong>Phone:</strong>{" "}
-                          {
-                            selectedBooking.phone ||
-                              "N/A"
-                          }
+                          {selectedBooking.phone || "N/A"}
                         </p>
 
                         <p className="mb-0">
                           <strong>Email:</strong>{" "}
-                          {
-                            selectedBooking.email ||
-                              "N/A"
-                          }
+                          {selectedBooking.email || "N/A"}
                         </p>
-
                       </div>
-
                     </div>
-
                   </div>
-
 
                   {/* FLIGHT */}
 
                   <div className="col-md-6">
-
                     <div className="card bg-light border-0 h-100">
-
                       <div className="card-body">
-
                         <h6 className="fw-bold mb-3">
                           Flight Information
                         </h6>
 
                         <p className="mb-2">
                           <strong>Flight:</strong>{" "}
-                          {
-                            selectedBooking.flight
-                              ?.flight_no ||
-                              "N/A"
-                          }
+                          {selectedBooking.flight?.flight_no || "N/A"}
                         </p>
 
                         <p className="mb-2">
                           <strong>Route:</strong>{" "}
-                          {
-                            selectedBooking.flight
-                              ?.from ||
-                              "N/A"
-                          }{" "}
-                          →{" "}
-                          {
-                            selectedBooking.flight
-                              ?.to ||
-                              "N/A"
-                          }
+                          {selectedBooking.flight?.from || "N/A"}
+                          {" → "}
+                          {selectedBooking.flight?.to || "N/A"}
                         </p>
 
                         <p className="mb-2">
                           <strong>Departure:</strong>{" "}
                           {formatDateTime(
-                            selectedBooking.flight
-                              ?.departure_time
+                            selectedBooking.flight?.departure_time
                           )}
                         </p>
 
                         <p className="mb-2">
                           <strong>Arrival:</strong>{" "}
                           {formatDateTime(
-                            selectedBooking.flight
-                              ?.arrival_time
+                            selectedBooking.flight?.arrival_time
                           )}
                         </p>
 
                         <p className="mb-2">
                           <strong>Journey:</strong>{" "}
-                          {
-                            selectedBooking.journey_type ||
-                              "N/A"
-                          }
+                          {selectedBooking.journey_type || "N/A"}
                         </p>
 
                         <p className="mb-0">
                           <strong>Class:</strong>{" "}
-                          {
-                            selectedBooking.travel_class ||
-                              "N/A"
-                          }
+                          {selectedBooking.travel_class || "N/A"}
                         </p>
-
                       </div>
-
                     </div>
-
                   </div>
-
 
                   {/* BOOKING INFORMATION */}
 
                   <div className="col-12">
-
                     <div className="card border-0 bg-light">
-
                       <div className="card-body">
-
                         <h6 className="fw-bold mb-3">
                           Booking Information
                         </h6>
 
                         <div className="row">
-
                           <div className="col-md-4 mb-3">
-
                             <div className="text-muted small">
                               PNR
                             </div>
 
                             <div className="fw-bold text-primary">
-                              {
-                                selectedBooking.pnr
-                              }
+                              {selectedBooking.pnr || "Not Generated"}
                             </div>
-
                           </div>
 
-
                           <div className="col-md-4 mb-3">
-
                             <div className="text-muted small">
                               Ticket Number
                             </div>
 
                             <div className="fw-bold">
-                              {
-                                selectedBooking.ticket_number ||
-                                  "N/A"
-                              }
+                              {selectedBooking.ticket_number ||
+                                "Not Issued"}
                             </div>
-
                           </div>
 
-
                           <div className="col-md-4 mb-3">
-
                             <div className="text-muted small">
                               Total Amount
                             </div>
@@ -1676,76 +1514,49 @@ export default function BookingsPage() {
                             <div className="fw-bold text-success">
                               ৳{" "}
                               {Number(
-                                selectedBooking.total_amount ||
-                                  0
-                              ).toLocaleString()}
+                                selectedBooking.total_amount || 0
+                              ).toLocaleString("en-BD")}
                             </div>
-
                           </div>
 
-
                           <div className="col-md-4">
-
                             <div className="text-muted small">
                               Adults
                             </div>
 
                             <div className="fw-bold">
-                              {
-                                selectedBooking.adults ??
-                                  0
-                              }
+                              {selectedBooking.adults ?? 0}
                             </div>
-
                           </div>
 
-
                           <div className="col-md-4">
-
                             <div className="text-muted small">
                               Children
                             </div>
 
                             <div className="fw-bold">
-                              {
-                                selectedBooking.children ??
-                                  0
-                              }
+                              {selectedBooking.children ?? 0}
                             </div>
-
                           </div>
 
-
                           <div className="col-md-4">
-
                             <div className="text-muted small">
                               Infants
                             </div>
 
                             <div className="fw-bold">
-                              {
-                                selectedBooking.infants ??
-                                  0
-                              }
+                              {selectedBooking.infants ?? 0}
                             </div>
-
                           </div>
-
                         </div>
-
                       </div>
-
                     </div>
-
                   </div>
-
 
                   {/* STATUS */}
 
                   <div className="col-12">
-
-                    <div className="d-flex flex-wrap gap-2">
-
+                    <div className="d-flex flex-wrap align-items-center gap-2">
                       <span className="fw-semibold">
                         Payment:
                       </span>
@@ -1755,12 +1566,8 @@ export default function BookingsPage() {
                           selectedBooking.payment_status
                         )}`}
                       >
-                        {
-                          selectedBooking.payment_status ||
-                            "N/A"
-                        }
+                        {selectedBooking.payment_status || "Pending"}
                       </span>
-
 
                       <span className="fw-semibold ms-3">
                         Booking:
@@ -1771,25 +1578,54 @@ export default function BookingsPage() {
                           selectedBooking.booking_status
                         )}`}
                       >
-                        {
-                          selectedBooking.booking_status ||
-                            "N/A"
-                        }
+                        {selectedBooking.booking_status || "N/A"}
                       </span>
-
                     </div>
-
                   </div>
 
+                  {/* ADMIN REMARKS */}
+
+                  {selectedBooking.remarks && (
+                    <div className="col-12">
+                      <div className="alert alert-info mb-0">
+                        <strong>Admin Remarks:</strong>
+                        <div>{selectedBooking.remarks}</div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PENDING NOTICE */}
+
+                  {selectedBooking.booking_status?.toLowerCase() ===
+                    "pending" && (
+                    <div className="col-12">
+                      <div className="alert alert-warning mb-0">
+                        <strong>Awaiting Admin Approval.</strong>
+                        <br />
+                        Your booking request has been submitted.
+                        Wallet deduction, PNR generation and ticket
+                        issuance will happen only after Admin approval.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* REJECTED NOTICE */}
+
+                  {selectedBooking.booking_status?.toLowerCase() ===
+                    "rejected" && (
+                    <div className="col-12">
+                      <div className="alert alert-danger mb-0">
+                        This booking request was rejected by Admin.
+                        No ticket has been issued.
+                      </div>
+                    </div>
+                  )}
                 </div>
-
               </div>
-
 
               {/* MODAL FOOTER */}
 
               <div className="modal-footer">
-
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -1801,11 +1637,7 @@ export default function BookingsPage() {
                 <button
                   type="button"
                   className="btn btn-outline-dark"
-                  onClick={() =>
-                    printBooking(
-                      selectedBooking
-                    )
-                  }
+                  onClick={() => printBooking(selectedBooking)}
                 >
                   Print
                 </button>
@@ -1813,25 +1645,19 @@ export default function BookingsPage() {
                 <button
                   type="button"
                   className="btn btn-success"
-                  onClick={() =>
-                    openInvoice(
-                      selectedBooking
-                    )
+                  disabled={
+                    selectedBooking.booking_status?.toLowerCase() !==
+                    "confirmed"
                   }
+                  onClick={() => void openInvoice(selectedBooking)}
                 >
                   Ticket / Invoice
                 </button>
-
               </div>
-
             </div>
-
           </div>
-
         </div>
-
       )}
-
     </div>
   );
 }
