@@ -38,9 +38,12 @@ export default function FlightTable({
   deleteFlight,
 }: Props) {
   const filteredFlights = flights.filter((item) => {
-    const keyword = search.toLowerCase();
+    const keyword = search.trim().toLowerCase();
+
+    if (!keyword) return true;
 
     return (
+      String(item.id).includes(keyword) ||
       item.flight_no?.toLowerCase().includes(keyword) ||
       item.from?.toLowerCase().includes(keyword) ||
       item.to?.toLowerCase().includes(keyword) ||
@@ -48,96 +51,148 @@ export default function FlightTable({
     );
   });
 
-  return (
-    <div className="card shadow">
-      <div className="card-header d-flex justify-content-between align-items-center">
-        <h5 className="mb-0">Flight List</h5>
+  function formatDate(value: string) {
+    if (!value) return "-";
 
-        <input
-          className="form-control"
-          style={{ width: 300 }}
-          placeholder="Search Flight..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+      return value;
+    }
+
+    return date.toLocaleString();
+  }
+
+  return (
+    <div className="card shadow-sm mt-4">
+      <div className="card-header bg-white">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <h5 className="mb-0">Flight List</h5>
+
+          <input
+            type="search"
+            className="form-control"
+            style={{ maxWidth: "320px" }}
+            placeholder="Search flight, airline or route..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
       </div>
 
-      <div className="card-body p-0">
-        <table className="table table-bordered table-hover mb-0">
-          <thead className="table-dark">
-            <tr>
-              <th>ID</th>
-              <th>Airline</th>
-              <th>Flight No</th>
-              <th>Route</th>
-              <th>Departure</th>
-              <th>Arrival</th>
-              <th>Economy</th>
-              <th>Business</th>
-              <th>Seats</th>
-              <th>Status</th>
-              <th style={{ width: "170px" }}>Action</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={11} className="text-center">
-                  Loading...
-                </td>
-              </tr>
-            ) : filteredFlights.length === 0 ? (
-              <tr>
-                <td colSpan={11} className="text-center">
-                  No Flight Found
-                </td>
-              </tr>
-            ) : (
-              filteredFlights.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.id}</td>
-                  <td>{item.airline?.name}</td>
-                  <td>{item.flight_no}</td>
-                  <td>
-                    {item.from} → {item.to}
-                  </td>
-                  <td>{item.departure_time}</td>
-                  <td>{item.arrival_time}</td>
-                  <td>৳ {item.economy_fare}</td>
-                  <td>৳ {item.business_fare}</td>
-                  <td>{item.available_seats}</td>
-                  <td>
-                    {item.status ? (
-                      <span className="badge bg-success">
-                        Active
-                      </span>
-                    ) : (
-                      <span className="badge bg-danger">
-                        Inactive
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <button
-                      className="btn btn-primary btn-sm me-2"
-                      onClick={() => openEditFlight(item)}
-                    >
-                      Edit
-                    </button>
-
-                    <button
-                      className="btn btn-danger btn-sm"
-                      onClick={() => deleteFlight(item.id)}
-                    >
-                      Delete
-                    </button>
-                  </td>
+      <div className="card-body">
+        {loading ? (
+          <div className="text-center py-4">
+            <div
+              className="spinner-border text-primary"
+              role="status"
+            >
+              <span className="visually-hidden">Loading...</span>
+            </div>
+            <p className="text-muted mt-2 mb-0">
+              Loading flights...
+            </p>
+          </div>
+        ) : filteredFlights.length === 0 ? (
+          <div className="alert alert-info mb-0">
+            No flights found.
+          </div>
+        ) : (
+          <div className="table-responsive">
+            <table className="table table-bordered table-hover align-middle">
+              <thead className="table-light">
+                <tr>
+                  <th>ID</th>
+                  <th>Airline</th>
+                  <th>Flight No</th>
+                  <th>Route</th>
+                  <th>Departure</th>
+                  <th>Arrival</th>
+                  <th>Economy</th>
+                  <th>Business</th>
+                  <th>Seats</th>
+                  <th>Status</th>
+                  <th style={{ minWidth: "150px" }}>Action</th>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              </thead>
+
+              <tbody>
+                {filteredFlights.map((item) => {
+                  const isActive =
+                    item.status === true || item.status === 1;
+
+                  return (
+                    <tr key={item.id}>
+                      <td>{item.id}</td>
+
+                      <td>
+                        {item.airline?.name || "-"}
+                      </td>
+
+                      <td className="fw-semibold">
+                        {item.flight_no}
+                      </td>
+
+                      <td>
+                        {item.from} - {item.to}
+                      </td>
+
+                      <td>
+                        {formatDate(item.departure_time)}
+                      </td>
+
+                      <td>
+                        {formatDate(item.arrival_time)}
+                      </td>
+
+                      <td>
+                        {Number(item.economy_fare).toLocaleString()}
+                      </td>
+
+                      <td>
+                        {Number(item.business_fare).toLocaleString()}
+                      </td>
+
+                      <td>{item.available_seats}</td>
+
+                      <td>
+                        <span
+                          className={`badge ${
+                            isActive
+                              ? "bg-success"
+                              : "bg-secondary"
+                          }`}
+                        >
+                          {isActive ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+
+                      <td>
+                        <div className="d-flex gap-2">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => openEditFlight(item)}
+                          >
+                            Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => deleteFlight(item.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
