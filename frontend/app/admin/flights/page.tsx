@@ -1,72 +1,86 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import API from "@/services/api";
 
-import API from "../../../services/api";
 import FlightForm from "./FlightForm";
 import FlightTable, { type Flight } from "./FlightTable";
 import EditFlightModal from "./EditFlightModal";
 
 type Airline = {
-  id: number;
+  id: number | string;
   name: string;
-  code?: string;
-  logo?: string | null;
   status?: boolean | number;
 };
 
-type AirlinesResponse = {
-  success?: boolean;
-  airlines?: Airline[];
-  data?: Airline[];
-  message?: string;
-};
-
-type FlightsResponse = {
-  success?: boolean;
-  flights?: Flight[];
-  data?: Flight[];
-  message?: string;
-};
-
-type ApiResponse = {
+type ApiResponse<T> = {
   success?: boolean;
   message?: string;
+  flights?: T[];
+  airlines?: T[];
+  flight?: T;
 };
 
 const API_URL = API.replace(/\/+$/, "");
 
-function getHeaders(): Record<string, string> {
+function getHeaders(): HeadersInit {
   const token =
-    localStorage.getItem("admin_token") ||
-    localStorage.getItem("token");
-
-  if (!token) {
-    throw new Error("Admin login required. Please login again.");
-  }
+    typeof window !== "undefined"
+      ? localStorage.getItem("admin_token") ||
+        localStorage.getItem("token")
+      : null;
 
   return {
     Accept: "application/json",
-    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
 
-async function parseResponse<T>(res: Response): Promise<T> {
-  const text = await res.text();
+async function parseResponse<T>(response: Response): Promise<T> {
+  const text = await response.text();
+
+  let data: T;
 
   try {
-    return JSON.parse(text) as T;
+    data = JSON.parse(text) as T;
   } catch {
-    throw new Error(`Invalid server response. HTTP ${res.status}`);
+    throw new Error(
+      text || `Server returned an invalid response (${response.status}).`
+    );
   }
+
+  if (!response.ok) {
+    const message =
+      (data as { message?: string })?.message ||
+      `Request failed (${response.status}).`;
+
+    throw new Error(message);
+  }
+
+  return data;
 }
 
-export default function FlightsPage() {
-  const [loading, setLoading] = useState(true);
+function toDateTimeLocal(value?: string | null): string {
+  if (!value) return "";
 
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return value.slice(0, 16).replace(" ", "T");
+  }
+
+  const offset = date.getTimezoneOffset() * 60000;
+
+  return new Date(date.getTime() - offset)
+    .toISOString()
+    .slice(0, 16);
+}
+
+export default function AdminFlightsPage() {
+  const [loading, setLoading] = useState(true);
   const [airlines, setAirlines] = useState<Airline[]>([]);
   const [flights, setFlights] = useState<Flight[]>([]);
-
   const [search, setSearch] = useState("");
 
   const [airlineId, setAirlineId] = useState("");
@@ -89,129 +103,99 @@ export default function FlightsPage() {
   const [editEconomyFare, setEditEconomyFare] = useState("");
   const [editBusinessFare, setEditBusinessFare] = useState("");
   const [editAvailableSeats, setEditAvailableSeats] = useState("");
+  const [editStatus, setEditStatus] = useState("1");
 
   const [saving, setSaving] = useState(false);
   const [updating, setUpdating] = useState(false);
 
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
   const loadAirlines = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/airlines`, {
+      const response = await fetch(`${API_URL}/airlines`, {
         method: "GET",
         headers: getHeaders(),
         cache: "no-store",
       });
 
-      const data = await parseResponse<AirlinesResponse>(res);
+      const data = await parseResponse<ApiResponse<Airline>>(response);
 
-      if (!res.ok || data.success === false) {
-        throw new Error(
-          data.message || `Failed to load airlines. HTTP ${res.status}`
-        );
-      }
-
-      const list = data.airlines || data.data || [];
-
-      setAirlines(
-        Array.isArray(list)
-          ? list.filter((item) => item.status === undefined || Boolean(item.status))
-          : []
-      );
-    } catch (error) {
-      console.error("Load Airlines Error:", error);
-      setAirlines([]);
-
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Failed to load airlines."
+      setAirlines(data.airlines || []);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load airlines."
       );
     }
   }, []);
 
   const loadFlights = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/flights`, {
+      const response = await fetch(`${API_URL}/flights`, {
         method: "GET",
         headers: getHeaders(),
         cache: "no-store",
       });
 
-      const data = await parseResponse<FlightsResponse>(res);
+      const data = await parseResponse<ApiResponse<Flight>>(response);
 
-      if (!res.ok || data.success === false) {
-        throw new Error(
-          data.message || `Failed to load flights. HTTP ${res.status}`
-        );
-      }
-
-      const list = data.flights || data.data || [];
-      setFlights(Array.isArray(list) ? list : []);
-    } catch (error) {
-      console.error("Load Flights Error:", error);
-      setFlights([]);
-
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Failed to load flights."
+      setFlights(data.flights || []);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load flights."
       );
-    } finally {
-      setLoading(false);
     }
   }, []);
 
+  const loadPageData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      await Promise.all([loadAirlines(), loadFlights()]);
+    } finally {
+      setLoading(false);
+    }
+  }, [loadAirlines, loadFlights]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadAirlines();
-      void loadFlights();
+      void loadPageData();
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [loadAirlines, loadFlights]);
+  }, [loadPageData]);
 
-  async function saveFlight(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function saveFlight(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
 
     if (saving) return;
 
-    if (!airlineId) {
-      alert("Please select an airline.");
-      return;
-    }
-
     setSaving(true);
+    setError("");
+    setNotice("");
 
     try {
-      const res = await fetch(`${API_URL}/flights`, {
+      const response = await fetch(`${API_URL}/flights`, {
         method: "POST",
-        headers: {
-          ...getHeaders(),
-          "Content-Type": "application/json",
-        },
+        headers: getHeaders(),
         body: JSON.stringify({
-          airline_id: airlineId,
-          flight_no: flightNo,
-          from,
-          to,
+          airline_id: Number(airlineId),
+          flight_no: flightNo.trim().toUpperCase(),
+          from: from.trim().toUpperCase(),
+          to: to.trim().toUpperCase(),
           departure_time: departureTime,
           arrival_time: arrivalTime,
-          economy_fare: economyFare,
-          business_fare: businessFare,
-          available_seats: availableSeats,
+          economy_fare: Number(economyFare),
+          business_fare: Number(businessFare),
+          available_seats: Number(availableSeats),
         }),
       });
 
-      const data = await parseResponse<ApiResponse>(res);
+      const data = await parseResponse<ApiResponse<Flight>>(response);
 
-      if (!res.ok || data.success === false) {
-        throw new Error(
-          data.message || `Failed to save flight. HTTP ${res.status}`
-        );
-      }
+      setNotice(data.message || "Flight added successfully.");
 
-      alert(data.message || "Flight saved successfully.");
-
-      setAirlineId("");
       setFlightNo("");
       setFrom("");
       setTo("");
@@ -222,172 +206,187 @@ export default function FlightsPage() {
       setAvailableSeats("");
 
       await loadFlights();
-    } catch (error) {
-      console.error("Save Flight Error:", error);
-
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Failed to save flight."
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to add flight."
       );
     } finally {
       setSaving(false);
     }
   }
 
-  async function deleteFlight(id: number) {
-    if (!window.confirm("Are you sure you want to delete this flight?")) {
-      return;
-    }
-
-    try {
-      const res = await fetch(`${API_URL}/flights/${id}`, {
-        method: "DELETE",
-        headers: getHeaders(),
-      });
-
-      const data = await parseResponse<ApiResponse>(res);
-
-      if (!res.ok || data.success === false) {
-        throw new Error(
-          data.message || `Delete failed. HTTP ${res.status}`
-        );
-      }
-
-      alert(data.message || "Flight deleted successfully.");
-      await loadFlights();
-    } catch (error) {
-      console.error("Delete Flight Error:", error);
-
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Delete failed."
-      );
-    }
-  }
-
   function openEditFlight(item: Flight) {
     setEditId(item.id);
-    setEditAirlineId(String(item.airline_id ?? ""));
-    setEditFlightNo(item.flight_no);
-    setEditFrom(item.from);
-    setEditTo(item.to);
-    setEditDepartureTime(item.departure_time);
-    setEditArrivalTime(item.arrival_time);
-    setEditEconomyFare(String(item.economy_fare));
-    setEditBusinessFare(String(item.business_fare));
-    setEditAvailableSeats(String(item.available_seats));
+    setEditAirlineId(String(item.airline_id ?? item.airline?.id ?? ""));
+    setEditFlightNo(item.flight_no || "");
+    setEditFrom(item.from || "");
+    setEditTo(item.to || "");
+    setEditDepartureTime(toDateTimeLocal(item.departure_time));
+    setEditArrivalTime(toDateTimeLocal(item.arrival_time));
+    setEditEconomyFare(String(item.economy_fare ?? ""));
+    setEditBusinessFare(String(item.business_fare ?? ""));
+    setEditAvailableSeats(String(item.available_seats ?? ""));
+    setEditStatus(
+      item.status === true || item.status === 1 ? "1" : "0"
+    );
+  }
+
+  function closeEditFlight() {
+    if (updating) return;
+    setEditId(null);
   }
 
   async function updateFlight() {
-    if (editId === null || updating) return;
-
-    if (!editAirlineId) {
-      alert("Please select an airline.");
-      return;
-    }
+    if (!editId || updating) return;
 
     setUpdating(true);
+    setError("");
+    setNotice("");
 
     try {
-      const res = await fetch(`${API_URL}/flights/${editId}`, {
+      const response = await fetch(`${API_URL}/flights/${editId}`, {
         method: "PUT",
-        headers: {
-          ...getHeaders(),
-          "Content-Type": "application/json",
-        },
+        headers: getHeaders(),
         body: JSON.stringify({
-          airline_id: editAirlineId,
-          flight_no: editFlightNo,
-          from: editFrom,
-          to: editTo,
+          airline_id: Number(editAirlineId),
+          flight_no: editFlightNo.trim().toUpperCase(),
+          from: editFrom.trim().toUpperCase(),
+          to: editTo.trim().toUpperCase(),
           departure_time: editDepartureTime,
           arrival_time: editArrivalTime,
-          economy_fare: editEconomyFare,
-          business_fare: editBusinessFare,
-          available_seats: editAvailableSeats,
+          economy_fare: Number(editEconomyFare),
+          business_fare: Number(editBusinessFare),
+          available_seats: Number(editAvailableSeats),
+          status: editStatus === "1",
         }),
       });
 
-      const data = await parseResponse<ApiResponse>(res);
+      const data = await parseResponse<ApiResponse<Flight>>(response);
 
-      if (!res.ok || data.success === false) {
-        throw new Error(
-          data.message || `Update failed. HTTP ${res.status}`
-        );
-      }
-
-      alert(data.message || "Flight updated successfully.");
-
+      setNotice(data.message || "Flight updated successfully.");
       setEditId(null);
-      await loadFlights();
-    } catch (error) {
-      console.error("Update Flight Error:", error);
 
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Update failed."
+      await loadFlights();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update flight."
       );
     } finally {
       setUpdating(false);
     }
   }
 
+  async function deleteFlight(id: number) {
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this flight? Flights with booking history cannot be deleted. You can deactivate them instead."
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(`${API_URL}/flights/${id}`, {
+        method: "DELETE",
+        headers: getHeaders(),
+      });
+
+      const data = await parseResponse<ApiResponse<Flight>>(response);
+
+      setNotice(data.message || "Flight deleted successfully.");
+
+      await loadFlights();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to delete flight."
+      );
+    }
+  }
+
   return (
     <div className="container-fluid py-4">
-      <h2 className="fw-bold mb-4">Flight Management</h2>
+      <div className="d-flex justify-content-between align-items-center mb-4">
+        <div>
+          <h3 className="mb-1">Flight Management</h3>
+          <p className="text-muted mb-0">
+            Manage admin-uploaded manual flights.
+          </p>
+        </div>
 
-      {airlines.length === 0 && !loading && (
-        <div className="alert alert-warning">
-          No active airlines found. Please add or activate an airline
-          from Admin Airline Management first.
+        <button
+          type="button"
+          className="btn btn-outline-primary"
+          onClick={() => void loadPageData()}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+
+      {notice && (
+        <div className="alert alert-success alert-dismissible">
+          {notice}
+          <button
+            type="button"
+            className="btn-close"
+            onClick={() => setNotice("")}
+            aria-label="Close"
+          />
         </div>
       )}
 
-      <div className="row">
-        <div className="col-lg-4">
-          <FlightForm
-            airlines={airlines}
-            airlineId={airlineId}
-            setAirlineId={setAirlineId}
-            flightNo={flightNo}
-            setFlightNo={setFlightNo}
-            from={from}
-            setFrom={setFrom}
-            to={to}
-            setTo={setTo}
-            departureTime={departureTime}
-            setDepartureTime={setDepartureTime}
-            arrivalTime={arrivalTime}
-            setArrivalTime={setArrivalTime}
-            economyFare={economyFare}
-            setEconomyFare={setEconomyFare}
-            businessFare={businessFare}
-            setBusinessFare={setBusinessFare}
-            availableSeats={availableSeats}
-            setAvailableSeats={setAvailableSeats}
-            saveFlight={saveFlight}
+      {error && (
+        <div className="alert alert-danger alert-dismissible">
+          {error}
+          <button
+            type="button"
+            className="btn-close"
+            onClick={() => setError("")}
+            aria-label="Close"
           />
         </div>
+      )}
 
-        <div className="col-lg-8">
-          <FlightTable
-            loading={loading}
-            flights={flights}
-            search={search}
-            setSearch={setSearch}
-            openEditFlight={openEditFlight}
-            deleteFlight={deleteFlight}
-          />
-        </div>
-      </div>
+      <FlightForm
+        airlines={airlines}
+        airlineId={airlineId}
+        setAirlineId={setAirlineId}
+        flightNo={flightNo}
+        setFlightNo={setFlightNo}
+        from={from}
+        setFrom={setFrom}
+        to={to}
+        setTo={setTo}
+        departureTime={departureTime}
+        setDepartureTime={setDepartureTime}
+        arrivalTime={arrivalTime}
+        setArrivalTime={setArrivalTime}
+        economyFare={economyFare}
+        setEconomyFare={setEconomyFare}
+        businessFare={businessFare}
+        setBusinessFare={setBusinessFare}
+        availableSeats={availableSeats}
+        setAvailableSeats={setAvailableSeats}
+        onSubmit={saveFlight}
+        saving={saving}
+      />
+
+      <FlightTable
+        loading={loading}
+        flights={flights}
+        search={search}
+        setSearch={setSearch}
+        openEditFlight={openEditFlight}
+        deleteFlight={deleteFlight}
+      />
 
       <EditFlightModal
         show={editId !== null}
         airlines={airlines}
-        onClose={() => setEditId(null)}
+        onClose={closeEditFlight}
         onUpdate={updateFlight}
         airlineId={editAirlineId}
         setAirlineId={setEditAirlineId}
@@ -407,6 +406,9 @@ export default function FlightsPage() {
         setBusinessFare={setEditBusinessFare}
         availableSeats={editAvailableSeats}
         setAvailableSeats={setEditAvailableSeats}
+        status={editStatus}
+        setStatus={setEditStatus}
+        updating={updating}
       />
     </div>
   );
