@@ -128,8 +128,15 @@ export default function AgentGroupFarePage() {
     }
   }, [router]);
 
+  // Build fix: defer loading outside the effect body.
   useEffect(() => {
-    void loadData();
+    const timer = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadData]);
 
   const selectedOffer = offers.find(
