@@ -125,8 +125,14 @@ export default function AdminVisaInformationPage() {
   }, [getHeaders]);
 
   useEffect(() => {
+  const timer = window.setTimeout(() => {
     void loadVisaInformation();
-  }, [loadVisaInformation]);
+  }, 0);
+
+  return () => {
+    window.clearTimeout(timer);
+  };
+}, [loadVisaInformation]);
 
   const handleChange = (
     field: keyof VisaForm,
