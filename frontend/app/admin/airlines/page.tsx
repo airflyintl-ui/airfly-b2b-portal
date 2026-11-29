@@ -114,7 +114,13 @@ export default function AirlinesPage() {
   }, [getHeaders]);
 
   useEffect(() => {
-    void loadAirlines();
+    const timer = window.setTimeout(() => {
+      void loadAirlines();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadAirlines]);
 
   async function saveAirline(e: FormEvent<HTMLFormElement>) {
