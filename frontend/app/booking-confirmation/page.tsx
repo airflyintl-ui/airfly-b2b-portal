@@ -13,8 +13,9 @@ type Flight = {
 };
 
 type Booking = {
-  pnr?: string;
-  ticket_number?: string;
+  id?: number | string;
+  pnr?: string | null;
+  ticket_number?: string | null;
   flight?: Flight;
   passenger_name?: string;
   passport?: string;
@@ -31,12 +32,13 @@ type Booking = {
   infants?: number;
   total_amount?: number | string;
   payment_status?: string;
+  remarks?: string | null;
 };
 
 type BookingConfirmationData = {
   success?: boolean;
+  message?: string;
   booking?: Booking;
-  wallet_balance?: number | string | null;
 };
 
 export default function BookingConfirmationPage() {
@@ -64,12 +66,12 @@ export default function BookingConfirmationPage() {
           typeof parsedData !== "object" ||
           !parsedData.booking
         ) {
-          throw new Error("Invalid booking confirmation data");
+          throw new Error("Invalid booking request data");
         }
 
         setBookingData(parsedData);
-      } catch (error) {
-        console.error("Invalid booking data:", error);
+      } catch (loadError) {
+        console.error("Invalid booking data:", loadError);
         router.push("/bookings");
       } finally {
         setLoading(false);
@@ -79,7 +81,7 @@ export default function BookingConfirmationPage() {
     return () => window.clearTimeout(timer);
   }, [router]);
 
-  const printTicket = () => {
+  const printRequest = () => {
     window.print();
   };
 
@@ -94,8 +96,8 @@ export default function BookingConfirmationPage() {
   if (loading) {
     return (
       <div className="container py-5 text-center">
-        <div className="spinner-border text-success" />
-        <p className="mt-3">Loading booking confirmation...</p>
+        <div className="spinner-border text-primary" />
+        <p className="mt-3">Loading booking request...</p>
       </div>
     );
   }
@@ -106,6 +108,17 @@ export default function BookingConfirmationPage() {
 
   const booking = bookingData.booking;
   const flight = booking.flight;
+
+  const status = booking.booking_status || "Pending";
+  const isConfirmed = status === "Confirmed";
+  const isRejected = status === "Rejected";
+  const isCancelled = status === "Cancelled";
+
+  const statusClass = isConfirmed
+    ? "bg-success"
+    : isRejected || isCancelled
+      ? "bg-danger"
+      : "bg-warning text-dark";
 
   return (
     <>
@@ -133,56 +146,115 @@ export default function BookingConfirmationPage() {
       `}</style>
 
       <div className="container py-5 print-area">
-        {/* SUCCESS MESSAGE */}
+        {/* REQUEST STATUS */}
         <div className="text-center mb-4">
           <div
-            className="rounded-circle bg-success text-white d-inline-flex align-items-center justify-content-center"
+            className={`rounded-circle ${
+              isConfirmed ? "bg-success" : isRejected || isCancelled
+                ? "bg-danger"
+                : "bg-warning text-dark"
+            } text-white d-inline-flex align-items-center justify-content-center`}
             style={{
               width: "75px",
               height: "75px",
-              fontSize: "40px",
+              fontSize: "38px",
             }}
           >
-            ✓
+            {isConfirmed ? "✓" : isRejected || isCancelled ? "×" : "!"}
           </div>
 
-          <h2 className="text-success mt-3">
-            Booking Confirmed
+          <h2 className={`mt-3 ${isConfirmed ? "text-success" : isRejected || isCancelled ? "text-danger" : "text-warning"}`}>
+            {isConfirmed
+              ? "Booking Confirmed"
+              : isRejected
+                ? "Booking Request Rejected"
+                : isCancelled
+                  ? "Booking Cancelled"
+                  : "Booking Request Submitted"}
           </h2>
 
           <p className="text-muted">
-            Your booking has been successfully confirmed.
+            {isConfirmed
+              ? "Your booking has been approved by Admin."
+              : isRejected
+                ? "Your booking request was rejected by Admin."
+                : isCancelled
+                  ? "This booking request has been cancelled."
+                  : "Your booking request has been submitted successfully and is waiting for Admin approval."}
           </p>
         </div>
 
-        {/* PNR / TICKET */}
+        {/* BOOKING REFERENCE */}
         <div className="row justify-content-center mb-4">
           <div className="col-lg-10">
             <div className="card shadow-sm">
               <div className="card-body">
                 <div className="row text-center">
-                  <div className="col-md-6 border-end">
-                    <small className="text-muted">PNR</small>
-
-                    <h2 className="fw-bold text-primary">
-                      {booking.pnr || "-"}
-                    </h2>
+                  <div className="col-md-4 mb-3 mb-md-0">
+                    <small className="text-muted">
+                      Booking ID
+                    </small>
+                    <h4 className="fw-bold text-primary mt-2">
+                      {booking.id ?? "-"}
+                    </h4>
                   </div>
 
-                  <div className="col-md-6">
+                  <div className="col-md-4 mb-3 mb-md-0">
                     <small className="text-muted">
-                      Ticket Number
+                      Booking Status
+                    </small>
+                    <div className="mt-2">
+                      <span className={`badge ${statusClass} fs-6`}>
+                        {status}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="col-md-4">
+                    <small className="text-muted">
+                      PNR / Ticket
                     </small>
 
-                    <h5 className="fw-bold text-dark mt-2">
-                      {booking.ticket_number || "-"}
-                    </h5>
+                    {isConfirmed ? (
+                      <>
+                        <div className="fw-bold text-primary mt-2">
+                          PNR: {booking.pnr || "Not available"}
+                        </div>
+                        <div className="fw-bold mt-1">
+                          Ticket: {booking.ticket_number || "Not available"}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-muted mt-2">
+                        Generated after Admin approval
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        {/* PENDING NOTICE */}
+        {!isConfirmed && !isRejected && !isCancelled && (
+          <div className="row justify-content-center mb-4">
+            <div className="col-lg-10">
+              <div className="alert alert-warning">
+                <h6 className="fw-bold">
+                  Waiting for Admin Approval
+                </h6>
+                <p className="mb-0">
+                  Your request is not a confirmed ticket. No wallet
+                  amount has been deducted at this stage. Admin will
+                  verify the flight, available seats, fare and wallet
+                  balance before approval. PNR and ticket number will
+                  be generated only after successful approval.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* FLIGHT DETAILS */}
         <div className="row justify-content-center">
@@ -356,8 +428,8 @@ export default function BookingConfirmationPage() {
                       Booking Status
                     </small>
                     <div>
-                      <span className="badge bg-success">
-                        {booking.booking_status || "Confirmed"}
+                      <span className={`badge ${statusClass}`}>
+                        {status}
                       </span>
                     </div>
                   </div>
@@ -383,10 +455,16 @@ export default function BookingConfirmationPage() {
                     </div>
                   </div>
                 </div>
+
+                {booking.remarks && (
+                  <div className="alert alert-secondary mb-0">
+                    <strong>Remarks:</strong> {booking.remarks}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* PAYMENT */}
+            {/* PAYMENT INFORMATION */}
             <div className="card shadow-sm mb-4">
               <div className="card-header bg-dark text-white">
                 <h5 className="mb-0">
@@ -398,7 +476,7 @@ export default function BookingConfirmationPage() {
                 <div className="row">
                   <div className="col-md-6 mb-3">
                     <small className="text-muted">
-                      Total Amount
+                      Estimated / Final Amount
                     </small>
 
                     <h4 className="text-success fw-bold">
@@ -415,35 +493,36 @@ export default function BookingConfirmationPage() {
                     </small>
 
                     <div>
-                      <span className="badge bg-success fs-6">
-                        {booking.payment_status || "Paid"}
+                      <span
+                        className={`badge ${
+                          booking.payment_status === "Paid"
+                            ? "bg-success"
+                            : "bg-warning text-dark"
+                        } fs-6`}
+                      >
+                        {booking.payment_status || "Pending"}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {bookingData.wallet_balance != null && (
+                {!isConfirmed && (
                   <div className="alert alert-info mb-0">
-                    Remaining Wallet Balance:{" "}
-                    <strong>
-                      ৳{" "}
-                      {Number(
-                        bookingData.wallet_balance
-                      ).toLocaleString()}
-                    </strong>
+                    Wallet deduction will take place only after
+                    successful Admin approval.
                   </div>
                 )}
               </div>
             </div>
 
             {/* ACTION BUTTONS */}
-            <div className="d-flex gap-2 justify-content-center no-print">
+            <div className="d-flex gap-2 justify-content-center no-print flex-wrap">
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={printTicket}
+                onClick={printRequest}
               >
-                🖨 Print Ticket
+                🖨 Print Booking Request
               </button>
 
               <button
@@ -463,13 +542,13 @@ export default function BookingConfirmationPage() {
               </button>
             </div>
 
-            {/* FOOTER */}
             <div className="text-center text-muted mt-5">
               <small>Air Fly International</small>
               <br />
               <small>
-                Please keep your PNR and ticket number for future
-                reference.
+                {isConfirmed
+                  ? "Your booking has been approved. Please keep your PNR and ticket number for reference."
+                  : "This document is a booking request summary, not a confirmed flight ticket."}
               </small>
             </div>
           </div>
