@@ -1,7 +1,7 @@
 "use client";
 
 type AirlineOption = {
-  id: number;
+  id: number | string;
   name: string;
   code?: string;
 };
