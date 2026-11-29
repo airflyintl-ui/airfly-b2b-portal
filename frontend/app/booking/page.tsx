@@ -25,16 +25,18 @@ type BookingResponse = {
   message?: string;
   booking?: {
     id?: number | string;
-    pnr?: string;
+    pnr?: string | null;
+    booking_status?: string;
+    payment_status?: string;
   };
   errors?: Record<string, string | string[]>;
-  [key: string]: unknown;
 };
 
 export default function BookingPage() {
   const router = useRouter();
 
   const [flight, setFlight] = useState<Flight | null>(null);
+  const [flightLoaded, setFlightLoaded] = useState(false);
 
   const [passengerName, setPassengerName] = useState("");
   const [passport, setPassport] = useState("");
@@ -55,7 +57,7 @@ export default function BookingPage() {
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [error, setError] = useState("");
 
-  // LOAD SELECTED FLIGHT
+  // LOAD SELECTED MANUAL FLIGHT
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const data = localStorage.getItem("selected_flight");
@@ -68,22 +70,28 @@ export default function BookingPage() {
       try {
         const parsedFlight: Flight = JSON.parse(data);
 
-        if (!parsedFlight || typeof parsedFlight !== "object") {
-          throw new Error("Invalid flight information");
+        if (
+          !parsedFlight ||
+          typeof parsedFlight !== "object" ||
+          !parsedFlight.id
+        ) {
+          throw new Error("Invalid manual flight information");
         }
 
         setFlight(parsedFlight);
-      } catch (error) {
-        console.error("Invalid selected flight:", error);
+      } catch (loadError) {
+        console.error("Invalid selected flight:", loadError);
         localStorage.removeItem("selected_flight");
         router.push("/flight-search");
+      } finally {
+        setFlightLoaded(true);
       }
     }, 0);
 
     return () => window.clearTimeout(timer);
   }, [router]);
 
-  // GET WALLET BALANCE
+  // GET WALLET BALANCE FOR INFORMATION ONLY
   useEffect(() => {
     const loadWallet = async () => {
       const token = localStorage.getItem("token");
@@ -100,21 +108,23 @@ export default function BookingPage() {
           cache: "no-store",
         });
 
-        const data: { success?: boolean; wallet?: number | string } =
-          await response.json();
+        const data: {
+          success?: boolean;
+          wallet?: number | string;
+        } = await response.json();
 
         if (response.ok && data.success) {
           setWalletBalance(Number(data.wallet));
         }
-      } catch (error) {
-        console.error("Wallet error:", error);
+      } catch (walletError) {
+        console.error("Wallet error:", walletError);
       }
     };
 
     void loadWallet();
   }, []);
 
-  // CALCULATE TOTAL
+  // CALCULATE FARE
   const getFare = () => {
     if (!flight) return 0;
 
@@ -139,8 +149,8 @@ export default function BookingPage() {
   const totalPassengers = adults + children + infants;
   const totalAmount = fare * adults;
 
-  // CONFIRM BOOKING
-  const confirmBooking = async () => {
+  // SUBMIT BOOKING REQUEST FOR ADMIN APPROVAL
+  const submitBookingRequest = async () => {
     if (loading) return;
 
     setError("");
@@ -178,8 +188,13 @@ export default function BookingPage() {
       return;
     }
 
-    if (!flight?.id) {
-      setError("Flight information is missing.");
+    if (!flight?.id || !Number.isInteger(Number(flight.id))) {
+      setError("Valid Manual Flight information is required.");
+      return;
+    }
+
+    if (fare <= 0) {
+      setError("Valid flight fare is not available.");
       return;
     }
 
@@ -188,10 +203,13 @@ export default function BookingPage() {
       return;
     }
 
-    if (walletBalance !== null && walletBalance < totalAmount) {
-      setError(
-        `Insufficient wallet balance. Required ৳${totalAmount.toLocaleString()}, available ৳${walletBalance.toLocaleString()}.`
-      );
+    if (totalPassengers > 9) {
+      setError("Maximum 9 passengers are allowed.");
+      return;
+    }
+
+    if (infants > adults) {
+      setError("Infants cannot be more than adults.");
       return;
     }
 
@@ -214,8 +232,6 @@ export default function BookingPage() {
         infants: Number(infants),
       };
 
-      console.log("BOOKING REQUEST:", bookingData);
-
       const response = await fetch(`${API}/bookings`, {
         method: "POST",
         headers: {
@@ -227,8 +243,6 @@ export default function BookingPage() {
       });
 
       const data: BookingResponse = await response.json();
-
-      console.log("BOOKING RESPONSE:", data);
 
       if (response.status === 401) {
         localStorage.removeItem("token");
@@ -254,14 +268,14 @@ export default function BookingPage() {
           setError(messages);
         } else {
           setError(
-            data.message || "Booking failed. Please try again."
+            data.message || "Booking request failed. Please try again."
           );
         }
       }
-    } catch (error) {
-      console.error("Booking API Error:", error);
+    } catch (requestError) {
+      console.error("Booking Request API Error:", requestError);
       setError(
-        "Unable to connect to Laravel API. Please try again."
+        "Unable to connect to the server. Please try again."
       );
     } finally {
       setLoading(false);
@@ -269,7 +283,7 @@ export default function BookingPage() {
   };
 
   // LOADING
-  if (!flight) {
+  if (!flightLoaded || !flight) {
     return (
       <div className="container py-5 text-center">
         <div className="spinner-border text-primary" />
@@ -280,8 +294,15 @@ export default function BookingPage() {
 
   return (
     <div className="container py-5">
-      <div className="row g-4">
+      <div className="alert alert-info">
+        <strong>Admin Approval Required</strong>
+        <p className="mb-0 mt-1">
+          Your booking will remain Pending until an Admin approves it.
+          No wallet amount will be deducted when you submit this request.
+        </p>
+      </div>
 
+      <div className="row g-4">
         {/* FLIGHT INFORMATION */}
         <div className="col-lg-4">
           <div className="card shadow-sm">
@@ -325,23 +346,32 @@ export default function BookingPage() {
               </p>
 
               <p className="mb-0">
-                <strong>Fare:</strong>{" "}
+                <strong>Displayed Fare:</strong>{" "}
                 <span className="fw-bold text-success fs-5">
                   ৳ {fare.toLocaleString()}
                 </span>
               </p>
+
+              <small className="text-muted">
+                Final fare will be verified by Admin during approval.
+              </small>
             </div>
           </div>
 
           {/* WALLET */}
           <div className="card shadow-sm mt-4">
             <div className="card-body">
-              <h6 className="text-muted">Wallet Balance</h6>
+              <h6 className="text-muted">Current Wallet Balance</h6>
+
               <h3 className="text-success mb-0">
                 {walletBalance !== null
                   ? `৳ ${walletBalance.toLocaleString()}`
-                  : "Loading..."}
+                  : "Not available"}
               </h3>
+
+              <small className="text-muted">
+                No wallet deduction at request submission.
+              </small>
             </div>
           </div>
 
@@ -351,7 +381,7 @@ export default function BookingPage() {
 
             <div className="card-body">
               <div className="d-flex justify-content-between">
-                <span>Adult</span>
+                <span>Adults</span>
                 <span>{adults}</span>
               </div>
 
@@ -373,11 +403,16 @@ export default function BookingPage() {
               </div>
 
               <div className="d-flex justify-content-between mt-2">
-                <strong>Total Amount</strong>
+                <strong>Estimated Amount</strong>
                 <strong className="text-success">
                   ৳ {totalAmount.toLocaleString()}
                 </strong>
               </div>
+
+              <small className="text-muted d-block mt-2">
+                Estimated amount only. Admin will verify the final fare
+                before approval and wallet deduction.
+              </small>
             </div>
           </div>
         </div>
@@ -390,16 +425,17 @@ export default function BookingPage() {
             </div>
 
             <div className="card-body">
-
               {error && (
                 <div className="alert alert-danger">
                   {error}
                 </div>
               )}
 
-              {/* PASSENGER NAME */}
               <div className="mb-3">
-                <label className="form-label">Passenger Name *</label>
+                <label className="form-label">
+                  Passenger Name *
+                </label>
+
                 <input
                   type="text"
                   className="form-control"
@@ -411,7 +447,10 @@ export default function BookingPage() {
 
               <div className="row">
                 <div className="col-md-6 mb-3">
-                  <label className="form-label">Passport No *</label>
+                  <label className="form-label">
+                    Passport No *
+                  </label>
+
                   <input
                     type="text"
                     className="form-control"
@@ -422,7 +461,10 @@ export default function BookingPage() {
                 </div>
 
                 <div className="col-md-6 mb-3">
-                  <label className="form-label">Nationality</label>
+                  <label className="form-label">
+                    Nationality
+                  </label>
+
                   <input
                     type="text"
                     className="form-control"
@@ -434,7 +476,10 @@ export default function BookingPage() {
 
               <div className="row">
                 <div className="col-md-4 mb-3">
-                  <label className="form-label">Date of Birth *</label>
+                  <label className="form-label">
+                    Date of Birth *
+                  </label>
+
                   <input
                     type="date"
                     className="form-control"
@@ -445,6 +490,7 @@ export default function BookingPage() {
 
                 <div className="col-md-4 mb-3">
                   <label className="form-label">Gender</label>
+
                   <select
                     className="form-select"
                     value={gender}
@@ -456,7 +502,10 @@ export default function BookingPage() {
                 </div>
 
                 <div className="col-md-4 mb-3">
-                  <label className="form-label">Journey Type</label>
+                  <label className="form-label">
+                    Journey Type
+                  </label>
+
                   <select
                     className="form-select"
                     value={journeyType}
@@ -471,6 +520,7 @@ export default function BookingPage() {
               <div className="row">
                 <div className="col-md-6 mb-3">
                   <label className="form-label">Phone *</label>
+
                   <input
                     type="tel"
                     className="form-control"
@@ -482,6 +532,7 @@ export default function BookingPage() {
 
                 <div className="col-md-6 mb-3">
                   <label className="form-label">Email *</label>
+
                   <input
                     type="email"
                     className="form-control"
@@ -492,9 +543,9 @@ export default function BookingPage() {
                 </div>
               </div>
 
-              {/* TRAVEL CLASS */}
               <div className="mb-3">
                 <label className="form-label">Travel Class</label>
+
                 <select
                   className="form-select"
                   value={travelClass}
@@ -509,39 +560,51 @@ export default function BookingPage() {
               <div className="row">
                 <div className="col-md-4 mb-3">
                   <label className="form-label">Adults</label>
+
                   <input
                     type="number"
                     min="1"
+                    max="9"
                     className="form-control"
                     value={adults}
                     onChange={(e) =>
-                      setAdults(Math.max(1, Number(e.target.value)))
+                      setAdults(
+                        Math.min(9, Math.max(1, Number(e.target.value)))
+                      )
                     }
                   />
                 </div>
 
                 <div className="col-md-4 mb-3">
                   <label className="form-label">Children</label>
+
                   <input
                     type="number"
                     min="0"
+                    max="8"
                     className="form-control"
                     value={children}
                     onChange={(e) =>
-                      setChildren(Math.max(0, Number(e.target.value)))
+                      setChildren(
+                        Math.min(8, Math.max(0, Number(e.target.value)))
+                      )
                     }
                   />
                 </div>
 
                 <div className="col-md-4 mb-3">
                   <label className="form-label">Infants</label>
+
                   <input
                     type="number"
                     min="0"
+                    max="8"
                     className="form-control"
                     value={infants}
                     onChange={(e) =>
-                      setInfants(Math.max(0, Number(e.target.value)))
+                      setInfants(
+                        Math.min(8, Math.max(0, Number(e.target.value)))
+                      )
                     }
                   />
                 </div>
@@ -549,26 +612,29 @@ export default function BookingPage() {
 
               <hr />
 
-              {/* CONFIRM BOOKING */}
               <button
                 type="button"
                 className="btn btn-success btn-lg w-100"
                 disabled={loading}
-                onClick={confirmBooking}
+                onClick={submitBookingRequest}
               >
                 {loading ? (
                   <>
                     <span className="spinner-border spinner-border-sm me-2" />
-                    Booking...
+                    Submitting Request...
                   </>
                 ) : (
                   <>
-                    Confirm Booking — ৳{" "}
+                    Submit Booking Request — ৳{" "}
                     {totalAmount.toLocaleString()}
                   </>
                 )}
               </button>
 
+              <p className="text-muted small text-center mt-3 mb-0">
+                This is a booking request, not a confirmed ticket.
+                Admin approval is required.
+              </p>
             </div>
           </div>
         </div>
