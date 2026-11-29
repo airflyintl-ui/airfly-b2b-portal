@@ -1,62 +1,22 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
 
 type Flight = {
-  airline: string;
-  logo: string;
-  flight_no: string;
-  from: string;
-  to: string;
-  departure: string;
-  arrival: string;
-  duration: string;
-  fare: number;
+  airline?: string;
+  logo?: string;
+  flight_no?: string;
+  from?: string;
+  to?: string;
+  departure?: string;
+  arrival?: string;
+  duration?: string;
+  fare?: number | string;
 };
-
-const demoFlights: Flight[] = [
-  {
-    airline: "Biman Bangladesh",
-    logo: "/images/airlines/biman.png",
-    flight_no: "BG147",
-    from: "DAC",
-    to: "DXB",
-    departure: "09:15",
-    arrival: "13:30",
-    duration: "5h 15m",
-    fare: 28500,
-  },
-  {
-    airline: "US-Bangla",
-    logo: "/images/airlines/usbangla.png",
-    flight_no: "BS341",
-    from: "DAC",
-    to: "DXB",
-    departure: "11:00",
-    arrival: "15:20",
-    duration: "5h 20m",
-    fare: 29900,
-  },
-  {
-    airline: "Emirates",
-    logo: "/images/airlines/emirates.png",
-    flight_no: "EK585",
-    from: "DAC",
-    to: "DXB",
-    departure: "19:30",
-    arrival: "23:10",
-    duration: "4h 40m",
-    fare: 43800,
-  },
-];
 
 function subscribeToStorage(callback: () => void) {
   window.addEventListener("storage", callback);
-
-  return () => {
-    window.removeEventListener("storage", callback);
-  };
+  return () => window.removeEventListener("storage", callback);
 }
 
 function getFlightResults(): string | null {
@@ -72,9 +32,7 @@ function getServerSnapshot(): null {
 }
 
 function parseFlights(data: string | null): Flight[] {
-  if (!data) {
-    return [];
-  }
+  if (!data) return [];
 
   try {
     const result: unknown = JSON.parse(data);
@@ -88,15 +46,13 @@ function parseFlights(data: string | null): Flight[] {
       return result.flights as Flight[];
     }
 
-    return demoFlights;
+    return [];
   } catch {
-    return demoFlights;
+    return [];
   }
 }
 
 export default function FlightResultsPage() {
-  const router = useRouter();
-
   const storedData = useSyncExternalStore(
     subscribeToStorage,
     getFlightResults,
@@ -108,74 +64,89 @@ export default function FlightResultsPage() {
     [storedData]
   );
 
-  const bookFlight = (flight: Flight) => {
-    localStorage.setItem("selected_flight", JSON.stringify(flight));
-    router.push("/booking");
-  };
-
   return (
     <div className="container py-5">
-      <h2 className="fw-bold mb-4">
-        ✈ Flight Results
-      </h2>
+      <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+        <div>
+          <h2 className="fw-bold mb-1">✈ Flight Search Results</h2>
+          <small className="text-muted">
+            LetsFG Sandbox - Test Only
+          </small>
+        </div>
+        <span className="badge bg-warning text-dark p-2">
+          TEST ONLY
+        </span>
+      </div>
+
+      <div className="alert alert-warning">
+        <strong>Sandbox Notice:</strong> These results are for
+        testing only. Booking and ticketing are unavailable.
+        Only Active Manual Flights uploaded by AirFly Admin
+        can be used for booking requests.
+      </div>
 
       {flights.length === 0 ? (
-        <div className="alert alert-warning">
-          No Flight Found
+        <div className="alert alert-secondary">
+          No Sandbox Flight Found. Please search again.
         </div>
       ) : (
         flights.map((flight, index) => (
           <div
-            className="card shadow border-0 mb-3"
-            key={`${flight.flight_no}-${index}`}
+            className="card shadow-sm border-0 mb-3"
+            key={`${flight.flight_no || "flight"}-${index}`}
           >
             <div className="card-body">
               <div className="row align-items-center">
                 <div className="col-md-2 text-center">
-                  <img
-                    src={flight.logo}
-                    alt={flight.airline}
-                    style={{
-                      width: "70px",
-                      height: "70px",
-                      objectFit: "contain",
-                    }}
-                  />
+                  {flight.logo ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={flight.logo}
+                      alt={flight.airline || "Airline"}
+                      width={70}
+                      height={70}
+                      style={{ objectFit: "contain" }}
+                    />
+                  ) : (
+                    <div className="fs-2">✈</div>
+                  )}
 
                   <div className="fw-bold mt-2">
-                    {flight.airline}
+                    {flight.airline || "Airline"}
                   </div>
-
-                  <small>{flight.flight_no}</small>
+                  <small>{flight.flight_no || "N/A"}</small>
                 </div>
 
                 <div className="col-md-3 text-center">
-                  <h4>{flight.departure}</h4>
-                  <div>{flight.from}</div>
+                  <h4>{flight.departure || "--:--"}</h4>
+                  <div>{flight.from || "---"}</div>
                 </div>
 
                 <div className="col-md-2 text-center">
-                  <div>{flight.duration}</div>
+                  <div>{flight.duration || "N/A"}</div>
                   <hr />
-                  <small>Non Stop</small>
+                  <small>Sandbox Result</small>
                 </div>
 
                 <div className="col-md-3 text-center">
-                  <h4>{flight.arrival}</h4>
-                  <div>{flight.to}</div>
+                  <h4>{flight.arrival || "--:--"}</h4>
+                  <div>{flight.to || "---"}</div>
                 </div>
 
                 <div className="col-md-2 text-center">
-                  <h4 className="text-success">
-                    ৳ {flight.fare}
-                  </h4>
-
+                  <h5 className="text-success fw-bold">
+                    ৳ {Number(flight.fare || 0).toLocaleString("en-BD")}
+                  </h5>
                   <button
-                    className="btn btn-primary w-100"
-                    onClick={() => bookFlight(flight)}
+                    type="button"
+                    className="btn btn-secondary w-100"
+                    disabled
                   >
-                    Book Now
+                    Sandbox Only
                   </button>
+                  <small className="text-muted d-block mt-2">
+                    Booking unavailable
+                  </small>
                 </div>
               </div>
             </div>
