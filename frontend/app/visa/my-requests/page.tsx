@@ -132,13 +132,10 @@ function normalizeRequest(item: unknown): VisaRequest | null {
 function extractRequests(data: unknown): VisaRequest[] {
   let payload = data;
 
-  // Laravel paginator: { data: [...] }
   if (isObject(payload) && "data" in payload) {
     payload = payload.data;
   }
 
-  // Nested API wrapper:
-  // { data: { data: [...] } }
   if (isObject(payload) && "data" in payload) {
     payload = payload.data;
   }
@@ -194,7 +191,7 @@ export default function MyVisaRequestsPage() {
       }
 
       setRequests(extractRequests(result.data));
-    } catch (err) {
+    } catch (err: unknown) {
       setError(
         err instanceof Error
           ? err.message
@@ -206,7 +203,13 @@ export default function MyVisaRequestsPage() {
   }, [getHeaders]);
 
   useEffect(() => {
-    void loadRequests();
+    const timer = window.setTimeout(() => {
+      void loadRequests();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [loadRequests]);
 
   const getStatus = (status?: string | null) => {
@@ -370,10 +373,7 @@ export default function MyVisaRequestsPage() {
             <div className="alert alert-info mb-0">
               No Visa Requests found.
               <div className="mt-3">
-                <a
-                  href="/visa"
-                  className="btn btn-primary btn-sm"
-                >
+                <a href="/visa" className="btn btn-primary btn-sm">
                   Submit Visa Application
                 </a>
               </div>
