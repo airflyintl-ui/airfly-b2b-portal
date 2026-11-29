@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import API from "@/services/api";
 
 type Flight = {
   flight_no?: string;
@@ -44,35 +45,76 @@ type BookingConfirmationData = {
 export default function BookingConfirmationPage() {
   const router = useRouter();
 
-  const [bookingData, setBookingData] =
-    useState<BookingConfirmationData | null>(null);
-
+  const [booking, setBooking] = useState<Booking | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
+  // LOAD LATEST BOOKING FROM BACKEND
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const data = localStorage.getItem("booking_confirmation");
-
-      if (!data) {
-        router.push("/bookings");
-        return;
-      }
-
+    const timer = window.setTimeout(async () => {
       try {
-        const parsedData: BookingConfirmationData = JSON.parse(data);
+        const token = localStorage.getItem("token");
+        const savedData = localStorage.getItem("booking_confirmation");
 
-        if (
-          !parsedData ||
-          typeof parsedData !== "object" ||
-          !parsedData.booking
-        ) {
-          throw new Error("Invalid booking request data");
+        if (!token) {
+          router.push("/login");
+          return;
         }
 
-        setBookingData(parsedData);
+        if (!savedData) {
+          router.push("/bookings");
+          return;
+        }
+
+        const parsedData: BookingConfirmationData =
+          JSON.parse(savedData);
+
+        const bookingId = parsedData?.booking?.id;
+
+        if (!bookingId) {
+          throw new Error("Booking reference not found.");
+        }
+
+        const response = await fetch(
+          `${API}/bookings/${bookingId}`,
+          {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            cache: "no-store",
+          }
+        );
+
+        if (response.status === 401) {
+          localStorage.removeItem("token");
+          router.push("/login");
+          return;
+        }
+
+        const data: BookingConfirmationData = await response.json();
+
+        if (!response.ok || !data.success || !data.booking) {
+          throw new Error(
+            data.message || "Unable to load booking information."
+          );
+        }
+
+        setBooking(data.booking);
+
+        localStorage.setItem(
+          "booking_confirmation",
+          JSON.stringify(data)
+        );
       } catch (loadError) {
-        console.error("Invalid booking data:", loadError);
-        router.push("/bookings");
+        console.error("Booking confirmation error:", loadError);
+
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to load booking information."
+        );
       } finally {
         setLoading(false);
       }
@@ -102,11 +144,24 @@ export default function BookingConfirmationPage() {
     );
   }
 
-  if (!bookingData?.booking) {
-    return null;
+  if (!booking) {
+    return (
+      <div className="container py-5">
+        <div className="alert alert-danger">
+          {error || "Booking information not found."}
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={goToBookings}
+        >
+          My Bookings
+        </button>
+      </div>
+    );
   }
 
-  const booking = bookingData.booking;
   const flight = booking.flight;
 
   const status = booking.booking_status || "Pending";
@@ -150,9 +205,11 @@ export default function BookingConfirmationPage() {
         <div className="text-center mb-4">
           <div
             className={`rounded-circle ${
-              isConfirmed ? "bg-success" : isRejected || isCancelled
-                ? "bg-danger"
-                : "bg-warning text-dark"
+              isConfirmed
+                ? "bg-success"
+                : isRejected || isCancelled
+                  ? "bg-danger"
+                  : "bg-warning text-dark"
             } text-white d-inline-flex align-items-center justify-content-center`}
             style={{
               width: "75px",
@@ -160,10 +217,22 @@ export default function BookingConfirmationPage() {
               fontSize: "38px",
             }}
           >
-            {isConfirmed ? "✓" : isRejected || isCancelled ? "×" : "!"}
+            {isConfirmed
+              ? "✓"
+              : isRejected || isCancelled
+                ? "×"
+                : "!"}
           </div>
 
-          <h2 className={`mt-3 ${isConfirmed ? "text-success" : isRejected || isCancelled ? "text-danger" : "text-warning"}`}>
+          <h2
+            className={`mt-3 ${
+              isConfirmed
+                ? "text-success"
+                : isRejected || isCancelled
+                  ? "text-danger"
+                  : "text-warning"
+            }`}
+          >
             {isConfirmed
               ? "Booking Confirmed"
               : isRejected
@@ -180,7 +249,7 @@ export default function BookingConfirmationPage() {
                 ? "Your booking request was rejected by Admin."
                 : isCancelled
                   ? "This booking request has been cancelled."
-                  : "Your booking request has been submitted successfully and is waiting for Admin approval."}
+                  : "Your booking request is waiting for Admin approval."}
           </p>
         </div>
 
@@ -191,18 +260,14 @@ export default function BookingConfirmationPage() {
               <div className="card-body">
                 <div className="row text-center">
                   <div className="col-md-4 mb-3 mb-md-0">
-                    <small className="text-muted">
-                      Booking ID
-                    </small>
+                    <small className="text-muted">Booking ID</small>
                     <h4 className="fw-bold text-primary mt-2">
                       {booking.id ?? "-"}
                     </h4>
                   </div>
 
                   <div className="col-md-4 mb-3 mb-md-0">
-                    <small className="text-muted">
-                      Booking Status
-                    </small>
+                    <small className="text-muted">Booking Status</small>
                     <div className="mt-2">
                       <span className={`badge ${statusClass} fs-6`}>
                         {status}
@@ -211,9 +276,7 @@ export default function BookingConfirmationPage() {
                   </div>
 
                   <div className="col-md-4">
-                    <small className="text-muted">
-                      PNR / Ticket
-                    </small>
+                    <small className="text-muted">PNR / Ticket</small>
 
                     {isConfirmed ? (
                       <>
@@ -256,6 +319,14 @@ export default function BookingConfirmationPage() {
           </div>
         )}
 
+        {/* REJECTED NOTICE */}
+        {isRejected && (
+          <div className="alert alert-danger">
+            <strong>Booking Rejected:</strong>{" "}
+            {booking.remarks || "Please contact AirFly Admin for details."}
+          </div>
+        )}
+
         {/* FLIGHT DETAILS */}
         <div className="row justify-content-center">
           <div className="col-lg-10">
@@ -288,9 +359,7 @@ export default function BookingConfirmationPage() {
                   </div>
 
                   <div className="col-md-3 mb-3">
-                    <small className="text-muted">
-                      Airline ID
-                    </small>
+                    <small className="text-muted">Airline ID</small>
                     <div className="fw-bold">
                       {flight?.airline_id ?? "-"}
                     </div>
@@ -328,17 +397,13 @@ export default function BookingConfirmationPage() {
             {/* PASSENGER DETAILS */}
             <div className="card shadow-sm mb-4">
               <div className="card-header bg-success text-white">
-                <h5 className="mb-0">
-                  Passenger Information
-                </h5>
+                <h5 className="mb-0">Passenger Information</h5>
               </div>
 
               <div className="card-body">
                 <div className="row">
                   <div className="col-md-6 mb-3">
-                    <small className="text-muted">
-                      Passenger Name
-                    </small>
+                    <small className="text-muted">Passenger Name</small>
                     <div className="fw-bold">
                       {booking.passenger_name || "-"}
                     </div>
@@ -352,18 +417,14 @@ export default function BookingConfirmationPage() {
                   </div>
 
                   <div className="col-md-4 mb-3">
-                    <small className="text-muted">
-                      Nationality
-                    </small>
+                    <small className="text-muted">Nationality</small>
                     <div className="fw-bold">
                       {booking.nationality || "-"}
                     </div>
                   </div>
 
                   <div className="col-md-4 mb-3">
-                    <small className="text-muted">
-                      Date of Birth
-                    </small>
+                    <small className="text-muted">Date of Birth</small>
                     <div className="fw-bold">
                       {booking.date_of_birth
                         ? new Date(
@@ -406,27 +467,21 @@ export default function BookingConfirmationPage() {
               <div className="card-body">
                 <div className="row">
                   <div className="col-md-4 mb-3">
-                    <small className="text-muted">
-                      Journey Type
-                    </small>
+                    <small className="text-muted">Journey Type</small>
                     <div className="fw-bold">
                       {booking.journey_type || "-"}
                     </div>
                   </div>
 
                   <div className="col-md-4 mb-3">
-                    <small className="text-muted">
-                      Travel Class
-                    </small>
+                    <small className="text-muted">Travel Class</small>
                     <div className="fw-bold">
                       {booking.travel_class || "-"}
                     </div>
                   </div>
 
                   <div className="col-md-4 mb-3">
-                    <small className="text-muted">
-                      Booking Status
-                    </small>
+                    <small className="text-muted">Booking Status</small>
                     <div>
                       <span className={`badge ${statusClass}`}>
                         {status}
@@ -467,9 +522,7 @@ export default function BookingConfirmationPage() {
             {/* PAYMENT INFORMATION */}
             <div className="card shadow-sm mb-4">
               <div className="card-header bg-dark text-white">
-                <h5 className="mb-0">
-                  Payment Information
-                </h5>
+                <h5 className="mb-0">Payment Information</h5>
               </div>
 
               <div className="card-body">
@@ -480,17 +533,14 @@ export default function BookingConfirmationPage() {
                     </small>
 
                     <h4 className="text-success fw-bold">
-                      ৳{" "}
-                      {Number(
+                      ৳ {Number(
                         booking.total_amount || 0
-                      ).toLocaleString()}
+                      ).toLocaleString("en-BD")}
                     </h4>
                   </div>
 
                   <div className="col-md-6 mb-3">
-                    <small className="text-muted">
-                      Payment Status
-                    </small>
+                    <small className="text-muted">Payment Status</small>
 
                     <div>
                       <span
