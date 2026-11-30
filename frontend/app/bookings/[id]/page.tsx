@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import API from "../../../services/api";
@@ -104,10 +105,16 @@ export default function BookingDetailsPage() {
       <div className="card shadow-lg border-0">
         <div className="card-body p-5">
           <div className="text-center mb-4">
-            <img
+            <Image
               src="/images/logo.jpg"
               alt="Logo"
               width={90}
+              height={90}
+              style={{
+                width: "90px",
+                height: "auto",
+                objectFit: "contain",
+              }}
             />
 
             <h2 className="fw-bold mt-3">
