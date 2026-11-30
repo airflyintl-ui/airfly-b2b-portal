@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import API from "../../../services/api";
 
 export default function AdminLogin() {
@@ -72,14 +73,18 @@ export default function AdminLogin() {
       >
         <div className="card-body p-4">
           <div className="text-center mb-4">
-            <img
+            <Image
               src="/images/logo.jpg"
               alt="Air Fly International"
+              width={120}
+              height={120}
               style={{
                 width: "120px",
+                height: "auto",
                 objectFit: "contain",
                 marginBottom: "15px",
               }}
+              priority
             />
 
             <h3 className="fw-bold">AIR FLY INTERNATIONAL</h3>
