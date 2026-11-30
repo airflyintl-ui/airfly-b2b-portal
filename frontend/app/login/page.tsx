@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import API from "../../services/api";
 
 export default function Login() {
@@ -32,12 +33,10 @@ export default function Login() {
 
       const response = await fetch(loginURL, {
         method: "POST",
-
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-
         body: JSON.stringify({
           email: email.trim(),
           password: password,
@@ -64,15 +63,13 @@ export default function Login() {
         return;
       }
 
-     
-// Login successful
-if (response.ok && data.success && data.token) {
+      // Login successful
+      if (response.ok && data.success && data.token) {
+        // Clear previous Admin session
+        localStorage.removeItem("admin_token");
 
-  // Clear previous Admin session
-  localStorage.removeItem("admin_token");
-
-  // Save Agent authentication token
-  localStorage.setItem("token", data.token || "");
+        // Save Agent authentication token
+        localStorage.setItem("token", data.token || "");
 
         // Save agent information
         localStorage.setItem(
@@ -121,22 +118,20 @@ if (response.ok && data.success && data.token) {
         }}
       >
         <div className="card-body p-4">
-
-          {/* =========================
-              LOGO / HEADER
-          ========================= */}
-
+          {/* LOGO / HEADER */}
           <div className="text-center mb-4">
-
-            <img
+            <Image
               src="/images/logo.jpg"
               alt="Air Fly International"
+              width={120}
+              height={120}
               style={{
                 width: "120px",
                 height: "auto",
                 objectFit: "contain",
                 marginBottom: "15px",
               }}
+              priority
             />
 
             <h3 className="fw-bold mb-1">
@@ -146,16 +141,10 @@ if (response.ok && data.success && data.token) {
             <p className="text-muted mb-0">
               Agent Login Portal
             </p>
-
           </div>
 
-
-          {/* =========================
-              EMAIL
-          ========================= */}
-
+          {/* EMAIL */}
           <div className="mb-3">
-
             <label className="form-label fw-semibold">
               Email
             </label>
@@ -175,16 +164,10 @@ if (response.ok && data.success && data.token) {
                 }
               }}
             />
-
           </div>
 
-
-          {/* =========================
-              PASSWORD
-          ========================= */}
-
+          {/* PASSWORD */}
           <div className="mb-3">
-
             <label className="form-label fw-semibold">
               Password
             </label>
@@ -204,14 +187,9 @@ if (response.ok && data.success && data.token) {
                 }
               }}
             />
-
           </div>
 
-
-          {/* =========================
-              LOGIN BUTTON
-          ========================= */}
-
+          {/* LOGIN BUTTON */}
           <button
             type="button"
             className="btn btn-primary w-100"
@@ -228,15 +206,10 @@ if (response.ok && data.success && data.token) {
               : "Login"}
           </button>
 
-
-          {/* =========================
-              REGISTER NEW AGENCY
-          ========================= */}
-
+          {/* REGISTER NEW AGENCY */}
           <div className="text-center mt-3">
-
             <span className="text-muted">
-             Don&apos;t have an agency account?
+              Don&apos;t have an agency account?
             </span>
 
             <br />
@@ -249,18 +222,12 @@ if (response.ok && data.success && data.token) {
             >
               Register New Agency
             </button>
-
           </div>
 
-
-          {/* =========================
-              FOOTER
-          ========================= */}
-
+          {/* FOOTER */}
           <p className="text-center mt-4 mb-0 text-muted">
             AIR FLY INTERNATIONAL B2B Portal
           </p>
-
         </div>
       </div>
     </div>
