@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import API from "../../../services/api";
 
@@ -388,10 +389,17 @@ export default function AirlinesPage() {
 
                         <td>
                           {item.logo ? (
-                            <img
+                            <Image
                               src={`${BACKEND_URL}/uploads/airlines/${item.logo}`}
                               width={50}
+                              height={50}
                               alt={`${item.name} logo`}
+                              unoptimized
+                              style={{
+                                width: "50px",
+                                height: "50px",
+                                objectFit: "contain",
+                              }}
                             />
                           ) : (
                             "No Logo"
