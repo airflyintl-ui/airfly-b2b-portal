@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import API from "../services/api";
 import { useState, type ChangeEvent } from "react";
 
@@ -201,6 +202,7 @@ const emptyPassenger = (type: PassengerType): Passenger => ({
 });
 
 export default function FlightSearch() {
+  const router = useRouter();
   const [tripType, setTripType] = useState<TripType>("oneway");
   const [selectedAirline, setSelectedAirline] = useState("");
 
@@ -910,11 +912,42 @@ export default function FlightSearch() {
   };
 
   const confirmDetails = () => {
-    setReviewStep("completed");
-    setError("");
+  setError("");
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
+  // Admin Manual Inventory flight
+  if (selectedManualFlight) {
+    if (!selectedManualFlight.id) {
+      setError("Invalid flight. Please select another flight.");
+      return;
+    }
+
+    if (Number(selectedManualFlight.available_seats) < 1) {
+      setError("No available seats for this flight.");
+      return;
+    }
+
+    try {
+      localStorage.setItem(
+        "selected_flight",
+        JSON.stringify(selectedManualFlight)
+      );
+
+      router.push("/booking");
+      return;
+    } catch {
+      setError("Unable to save flight details. Please try again.");
+      return;
+    }
+  }
+
+  // Sandbox flights are test only
+  setReviewStep("completed");
+
+  window.scrollTo({
+    top: 0,
+    behavior: "smooth",
+  });
+};
 
   // Search flights
 
