@@ -4,6 +4,32 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import API from "@/services/api";
 
+type PassengerType = "Adult" | "Child" | "Infant";
+
+type Passenger = {
+  passenger_type: PassengerType;
+  first_name: string;
+  last_name: string;
+  date_of_birth: string;
+  gender: string;
+  nationality: string;
+  passport_number: string;
+  passport_expiry: string;
+};
+
+type BookingDetails = {
+  passengers?: Passenger[];
+  contact?: {
+    email?: string;
+    phone?: string;
+  };
+  adults?: number;
+  children?: number;
+  infants?: number;
+  journey_type?: string;
+  travel_class?: string;
+};
+
 type Flight = {
   id?: number | string;
   airline?: string;
@@ -72,17 +98,60 @@ function extractManualFlights(data: unknown): Flight[] {
   return [];
 }
 
+function emptyPassenger(type: PassengerType): Passenger {
+  return {
+    passenger_type: type,
+    first_name: "",
+    last_name: "",
+    date_of_birth: "",
+    gender: "Male",
+    nationality: "Bangladeshi",
+    passport_number: "",
+    passport_expiry: "",
+  };
+}
+
+function getPassengerTypes(
+  adults: number,
+  children: number,
+  infants: number
+): PassengerType[] {
+  return [
+    ...Array.from({ length: adults }, () => "Adult" as PassengerType),
+    ...Array.from({ length: children }, () => "Child" as PassengerType),
+    ...Array.from({ length: infants }, () => "Infant" as PassengerType),
+  ];
+}
+
+function buildPassengers(
+  adults: number,
+  children: number,
+  infants: number,
+  previous: Passenger[]
+): Passenger[] {
+  const types = getPassengerTypes(adults, children, infants);
+
+  return types.map((type, index) => {
+    const existing = previous[index];
+
+    if (existing && existing.passenger_type === type) {
+      return existing;
+    }
+
+    return emptyPassenger(type);
+  });
+}
+
 export default function BookingPage() {
   const router = useRouter();
 
   const [flight, setFlight] = useState<Flight | null>(null);
   const [flightLoaded, setFlightLoaded] = useState(false);
 
-  const [passengerName, setPassengerName] = useState("");
-  const [passport, setPassport] = useState("");
-  const [nationality, setNationality] = useState("Bangladeshi");
-  const [dateOfBirth, setDateOfBirth] = useState("");
-  const [gender, setGender] = useState("Male");
+  const [passengers, setPassengers] = useState<Passenger[]>([
+    emptyPassenger("Adult"),
+  ]);
+
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
 
@@ -97,12 +166,13 @@ export default function BookingPage() {
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [error, setError] = useState("");
 
-  // VERIFY SELECTED FLIGHT AGAINST ADMIN MANUAL INVENTORY
+  // LOAD SELECTED FLIGHT AND PASSENGER DETAILS
   useEffect(() => {
     const timer = window.setTimeout(async () => {
       try {
         const token = localStorage.getItem("token");
         const savedFlight = localStorage.getItem("selected_flight");
+        const savedBookingDetails = localStorage.getItem("booking_details");
 
         if (!token) {
           router.push("/login");
@@ -125,6 +195,76 @@ export default function BookingPage() {
           throw new Error("Invalid flight information.");
         }
 
+        // RESTORE PASSENGER DETAILS FROM FLIGHT SEARCH
+        if (savedBookingDetails) {
+          const savedDetails: BookingDetails = JSON.parse(
+            savedBookingDetails
+          );
+
+          const savedPassengers = Array.isArray(savedDetails.passengers)
+            ? savedDetails.passengers
+            : [];
+
+          const savedAdults = Number(savedDetails.adults ?? 1);
+          const savedChildren = Number(savedDetails.children ?? 0);
+          const savedInfants = Number(savedDetails.infants ?? 0);
+
+          if (
+            savedAdults >= 1 &&
+            savedChildren >= 0 &&
+            savedInfants >= 0 &&
+            savedAdults + savedChildren + savedInfants <= 9
+          ) {
+            const expectedTypes = getPassengerTypes(
+              savedAdults,
+              savedChildren,
+              savedInfants
+            );
+
+            const restoredPassengers = expectedTypes.map((type, index) => {
+              const saved = savedPassengers[index];
+
+              if (!saved) {
+                return emptyPassenger(type);
+              }
+
+              return {
+                passenger_type: type,
+                first_name: saved.first_name ?? "",
+                last_name: saved.last_name ?? "",
+                date_of_birth: saved.date_of_birth ?? "",
+                gender: saved.gender ?? "Male",
+                nationality: saved.nationality ?? "Bangladeshi",
+                passport_number: saved.passport_number ?? "",
+                passport_expiry: saved.passport_expiry ?? "",
+              };
+            });
+
+            setAdults(savedAdults);
+            setChildren(savedChildren);
+            setInfants(savedInfants);
+            setPassengers(restoredPassengers);
+          }
+
+          setEmail(savedDetails.contact?.email ?? "");
+          setPhone(savedDetails.contact?.phone ?? "");
+
+          if (
+            savedDetails.journey_type === "One Way" ||
+            savedDetails.journey_type === "Round Trip"
+          ) {
+            setJourneyType(savedDetails.journey_type);
+          }
+
+          if (
+            savedDetails.travel_class === "Economy" ||
+            savedDetails.travel_class === "Business"
+          ) {
+            setTravelClass(savedDetails.travel_class);
+          }
+        }
+
+        // VERIFY SELECTED FLIGHT AGAINST ADMIN INVENTORY
         const response = await fetch(`${API}/agent/flights`, {
           method: "GET",
           headers: {
@@ -137,6 +277,7 @@ export default function BookingPage() {
         if (response.status === 401) {
           localStorage.removeItem("token");
           localStorage.removeItem("selected_flight");
+          localStorage.removeItem("booking_details");
           router.push("/login");
           return;
         }
@@ -160,20 +301,20 @@ export default function BookingPage() {
           localStorage.removeItem("selected_flight");
 
           throw new Error(
-            "This flight is not an active Admin Manual Flight or has no available seats. Please select another flight."
+            "This flight is not active or has no available seats. Please select another flight."
           );
         }
 
         setFlight(verifiedFlight);
       } catch (loadError) {
-        console.error("Flight verification error:", loadError);
+        console.error("Booking page loading error:", loadError);
 
         localStorage.removeItem("selected_flight");
 
         setError(
           loadError instanceof Error
             ? loadError.message
-            : "Unable to verify selected flight."
+            : "Unable to load booking information."
         );
       } finally {
         setFlightLoaded(true);
@@ -183,7 +324,7 @@ export default function BookingPage() {
     return () => window.clearTimeout(timer);
   }, [router]);
 
-  // GET WALLET BALANCE FOR INFORMATION ONLY
+  // LOAD WALLET BALANCE
   useEffect(() => {
     const loadWallet = async () => {
       const token = localStorage.getItem("token");
@@ -216,6 +357,59 @@ export default function BookingPage() {
     void loadWallet();
   }, []);
 
+  // UPDATE INDIVIDUAL PASSENGER
+  const updatePassenger = (
+    index: number,
+    field: keyof Passenger,
+    value: string
+  ) => {
+    setPassengers((previous) =>
+      previous.map((passenger, passengerIndex) =>
+        passengerIndex === index
+          ? { ...passenger, [field]: value }
+          : passenger
+      )
+    );
+  };
+
+  // UPDATE PASSENGER COUNTS AND KEEP DETAILS
+  const updatePassengerCounts = (
+    nextAdults: number,
+    nextChildren: number,
+    nextInfants: number
+  ) => {
+    if (nextAdults < 1) return;
+
+    if (
+      nextAdults + nextChildren + nextInfants > 9 ||
+      nextChildren < 0 ||
+      nextInfants < 0
+    ) {
+      setError("Maximum 9 passengers are allowed.");
+      return;
+    }
+
+    if (nextInfants > nextAdults) {
+      setError("Infants cannot be more than adults.");
+      return;
+    }
+
+    setError("");
+
+    setPassengers((previous) =>
+      buildPassengers(
+        nextAdults,
+        nextChildren,
+        nextInfants,
+        previous
+      )
+    );
+
+    setAdults(nextAdults);
+    setChildren(nextChildren);
+    setInfants(nextInfants);
+  };
+
   // CALCULATE FARE
   const getFare = () => {
     if (!flight) return 0;
@@ -241,6 +435,54 @@ export default function BookingPage() {
   const totalPassengers = adults + children + infants;
   const totalAmount = fare * (adults + children);
 
+  // VALIDATE PASSENGERS
+  const validatePassengers = (): string => {
+    if (passengers.length !== totalPassengers) {
+      return "Passenger details do not match the passenger counts.";
+    }
+
+    for (let index = 0; index < passengers.length; index += 1) {
+      const passenger = passengers[index];
+      const passengerLabel = `${passenger.passenger_type} ${index + 1}`;
+
+      if (!passenger.first_name.trim()) {
+        return `${passengerLabel}: First name is required.`;
+      }
+
+      if (!passenger.last_name.trim()) {
+        return `${passengerLabel}: Last name is required.`;
+      }
+
+      if (!passenger.date_of_birth) {
+        return `${passengerLabel}: Date of birth is required.`;
+      }
+
+      if (!passenger.gender) {
+        return `${passengerLabel}: Gender is required.`;
+      }
+
+      if (!passenger.nationality.trim()) {
+        return `${passengerLabel}: Nationality is required.`;
+      }
+
+      if (!passenger.passport_number.trim()) {
+        return `${passengerLabel}: Passport number is required.`;
+      }
+
+      if (passenger.passport_expiry) {
+        const expiryDate = new Date(
+          `${passenger.passport_expiry}T00:00:00`
+        );
+
+        if (Number.isNaN(expiryDate.getTime())) {
+          return `${passengerLabel}: Invalid passport expiry date.`;
+        }
+      }
+    }
+
+    return "";
+  };
+
   // SUBMIT BOOKING REQUEST FOR ADMIN APPROVAL
   const submitBookingRequest = async () => {
     if (loading) return;
@@ -255,28 +497,13 @@ export default function BookingPage() {
       return;
     }
 
-    if (!passengerName.trim()) {
-      setError("Passenger name is required.");
-      return;
-    }
-
-    if (!passport.trim()) {
-      setError("Passport number is required.");
-      return;
-    }
-
     if (!phone.trim()) {
-      setError("Phone number is required.");
+      setError("Contact phone number is required.");
       return;
     }
 
     if (!email.trim()) {
-      setError("Email is required.");
-      return;
-    }
-
-    if (!dateOfBirth) {
-      setError("Date of birth is required.");
+      setError("Contact email is required.");
       return;
     }
 
@@ -295,17 +522,15 @@ export default function BookingPage() {
       return;
     }
 
-    if (
-      adults + children + infants > 9 ||
-      children < 0 ||
-      infants < 0
-    ) {
-      setError("Maximum 9 passengers are allowed.");
+    if (totalPassengers > 9 || infants > adults) {
+      setError("Passenger count is invalid. Maximum 9 passengers are allowed.");
       return;
     }
 
-    if (infants > adults) {
-      setError("Infants cannot be more than adults.");
+    const passengerError = validatePassengers();
+
+    if (passengerError) {
+      setError(passengerError);
       return;
     }
 
@@ -349,20 +574,48 @@ export default function BookingPage() {
         );
       }
 
+      // ALL PASSENGER DETAILS
+      const formattedPassengers = passengers.map((passenger) => ({
+        passenger_type: passenger.passenger_type,
+        first_name: passenger.first_name.trim(),
+        last_name: passenger.last_name.trim(),
+        date_of_birth: passenger.date_of_birth,
+        gender: passenger.gender,
+        nationality: passenger.nationality.trim(),
+        passport_number: passenger.passport_number.trim(),
+        passport_expiry: passenger.passport_expiry || null,
+      }));
+
+      // FIRST PASSENGER FIELDS ARE SENT FOR LEGACY BACKEND COMPATIBILITY
+      const firstPassenger = formattedPassengers[0];
+
       const bookingData = {
         flight_id: Number(currentFlight.id),
-        passenger_name: passengerName.trim(),
-        passport: passport.trim(),
-        nationality,
-        date_of_birth: dateOfBirth,
-        gender,
+
+        // Legacy fields for the existing BookingController
+        passenger_name: `${firstPassenger.first_name} ${firstPassenger.last_name}`.trim(),
+        passport: firstPassenger.passport_number,
+        nationality: firstPassenger.nationality,
+        date_of_birth: firstPassenger.date_of_birth,
+        gender: firstPassenger.gender,
+
         phone: phone.trim(),
         email: email.trim(),
+
         journey_type: journeyType,
         travel_class: travelClass,
+
         adults: Number(adults),
         children: Number(children),
         infants: Number(infants),
+
+        // Full passenger list for the updated backend
+        passengers: formattedPassengers,
+
+        contact: {
+          phone: phone.trim(),
+          email: email.trim(),
+        },
       };
 
       const response = await fetch(`${API}/bookings`, {
@@ -391,6 +644,8 @@ export default function BookingPage() {
         );
 
         localStorage.removeItem("selected_flight");
+        localStorage.removeItem("booking_details");
+
         router.push("/booking-confirmation");
       } else {
         if (data.errors) {
@@ -571,7 +826,7 @@ export default function BookingPage() {
           </div>
         </div>
 
-        {/* PASSENGER INFORMATION */}
+        {/* PASSENGER AND CONTACT INFORMATION */}
         <div className="col-lg-8">
           <div className="card shadow-sm">
             <div className="card-header bg-success text-white">
@@ -585,132 +840,9 @@ export default function BookingPage() {
                 </div>
               )}
 
-              <div className="mb-3">
-                <label className="form-label">
-                  Passenger Name *
-                </label>
+              {/* PASSENGER COUNTS */}
+              <h6 className="fw-bold mb-3">Passenger Counts</h6>
 
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="Enter passenger full name"
-                  value={passengerName}
-                  onChange={(e) => setPassengerName(e.target.value)}
-                />
-              </div>
-
-              <div className="row">
-                <div className="col-md-6 mb-3">
-                  <label className="form-label">
-                    Passport No *
-                  </label>
-
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="e.g. BG1234567"
-                    value={passport}
-                    onChange={(e) => setPassport(e.target.value)}
-                  />
-                </div>
-
-                <div className="col-md-6 mb-3">
-                  <label className="form-label">
-                    Nationality
-                  </label>
-
-                  <input
-                    type="text"
-                    className="form-control"
-                    value={nationality}
-                    onChange={(e) => setNationality(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="row">
-                <div className="col-md-4 mb-3">
-                  <label className="form-label">
-                    Date of Birth *
-                  </label>
-
-                  <input
-                    type="date"
-                    className="form-control"
-                    value={dateOfBirth}
-                    onChange={(e) => setDateOfBirth(e.target.value)}
-                  />
-                </div>
-
-                <div className="col-md-4 mb-3">
-                  <label className="form-label">Gender</label>
-
-                  <select
-                    className="form-select"
-                    value={gender}
-                    onChange={(e) => setGender(e.target.value)}
-                  >
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                  </select>
-                </div>
-
-                <div className="col-md-4 mb-3">
-                  <label className="form-label">
-                    Journey Type
-                  </label>
-
-                  <select
-                    className="form-select"
-                    value={journeyType}
-                    onChange={(e) => setJourneyType(e.target.value)}
-                  >
-                    <option value="One Way">One Way</option>
-                    <option value="Round Trip">Round Trip</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="row">
-                <div className="col-md-6 mb-3">
-                  <label className="form-label">Phone *</label>
-
-                  <input
-                    type="tel"
-                    className="form-control"
-                    placeholder="01700000000"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                  />
-                </div>
-
-                <div className="col-md-6 mb-3">
-                  <label className="form-label">Email *</label>
-
-                  <input
-                    type="email"
-                    className="form-control"
-                    placeholder="example@gmail.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="mb-3">
-                <label className="form-label">Travel Class</label>
-
-                <select
-                  className="form-select"
-                  value={travelClass}
-                  onChange={(e) => setTravelClass(e.target.value)}
-                >
-                  <option value="Economy">Economy</option>
-                  <option value="Business">Business</option>
-                </select>
-              </div>
-
-              {/* PASSENGERS */}
               <div className="row">
                 <div className="col-md-4 mb-3">
                   <label className="form-label">Adults</label>
@@ -721,9 +853,12 @@ export default function BookingPage() {
                     max="9"
                     className="form-control"
                     value={adults}
+                    disabled={loading}
                     onChange={(e) =>
-                      setAdults(
-                        Math.min(9, Math.max(1, Number(e.target.value)))
+                      updatePassengerCounts(
+                        Math.min(9, Math.max(1, Number(e.target.value))),
+                        children,
+                        infants
                       )
                     }
                   />
@@ -738,9 +873,12 @@ export default function BookingPage() {
                     max="8"
                     className="form-control"
                     value={children}
+                    disabled={loading}
                     onChange={(e) =>
-                      setChildren(
-                        Math.min(8, Math.max(0, Number(e.target.value)))
+                      updatePassengerCounts(
+                        adults,
+                        Math.min(8, Math.max(0, Number(e.target.value))),
+                        infants
                       )
                     }
                   />
@@ -755,11 +893,254 @@ export default function BookingPage() {
                     max="8"
                     className="form-control"
                     value={infants}
+                    disabled={loading}
                     onChange={(e) =>
-                      setInfants(
+                      updatePassengerCounts(
+                        adults,
+                        children,
                         Math.min(8, Math.max(0, Number(e.target.value)))
                       )
                     }
+                  />
+                </div>
+              </div>
+
+              <hr />
+
+              {/* INDIVIDUAL PASSENGER FORMS */}
+              {passengers.map((passenger, index) => (
+                <div
+                  className="card border mb-4"
+                  key={`${passenger.passenger_type}-${index}`}
+                >
+                  <div className="card-header d-flex justify-content-between align-items-center">
+                    <strong>
+                      {passenger.passenger_type} Passenger {index + 1}
+                    </strong>
+
+                    <span className="badge bg-primary">
+                      {passenger.passenger_type}
+                    </span>
+                  </div>
+
+                  <div className="card-body">
+                    <div className="row">
+                      <div className="col-md-6 mb-3">
+                        <label className="form-label">
+                          First Name *
+                        </label>
+
+                        <input
+                          type="text"
+                          className="form-control"
+                          placeholder="First name"
+                          value={passenger.first_name}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "first_name",
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+
+                      <div className="col-md-6 mb-3">
+                        <label className="form-label">
+                          Last Name *
+                        </label>
+
+                        <input
+                          type="text"
+                          className="form-control"
+                          placeholder="Last name"
+                          value={passenger.last_name}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "last_name",
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="row">
+                      <div className="col-md-4 mb-3">
+                        <label className="form-label">
+                          Date of Birth *
+                        </label>
+
+                        <input
+                          type="date"
+                          className="form-control"
+                          value={passenger.date_of_birth}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "date_of_birth",
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+
+                      <div className="col-md-4 mb-3">
+                        <label className="form-label">
+                          Gender *
+                        </label>
+
+                        <select
+                          className="form-select"
+                          value={passenger.gender}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "gender",
+                              e.target.value
+                            )
+                          }
+                        >
+                          <option value="Male">Male</option>
+                          <option value="Female">Female</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
+
+                      <div className="col-md-4 mb-3">
+                        <label className="form-label">
+                          Nationality *
+                        </label>
+
+                        <input
+                          type="text"
+                          className="form-control"
+                          value={passenger.nationality}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "nationality",
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="row">
+                      <div className="col-md-6 mb-3">
+                        <label className="form-label">
+                          Passport Number *
+                        </label>
+
+                        <input
+                          type="text"
+                          className="form-control"
+                          placeholder="Passport number"
+                          value={passenger.passport_number}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "passport_number",
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+
+                      <div className="col-md-6 mb-3">
+                        <label className="form-label">
+                          Passport Expiry
+                        </label>
+
+                        <input
+                          type="date"
+                          className="form-control"
+                          value={passenger.passport_expiry}
+                          disabled={loading}
+                          onChange={(e) =>
+                            updatePassenger(
+                              index,
+                              "passport_expiry",
+                              e.target.value
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {/* JOURNEY AND TRAVEL CLASS */}
+              <h6 className="fw-bold mb-3">Journey Information</h6>
+
+              <div className="row">
+                <div className="col-md-6 mb-3">
+                  <label className="form-label">Journey Type</label>
+
+                  <select
+                    className="form-select"
+                    value={journeyType}
+                    disabled={loading}
+                    onChange={(e) => setJourneyType(e.target.value)}
+                  >
+                    <option value="One Way">One Way</option>
+                    <option value="Round Trip">Round Trip</option>
+                  </select>
+                </div>
+
+                <div className="col-md-6 mb-3">
+                  <label className="form-label">Travel Class</label>
+
+                  <select
+                    className="form-select"
+                    value={travelClass}
+                    disabled={loading}
+                    onChange={(e) => setTravelClass(e.target.value)}
+                  >
+                    <option value="Economy">Economy</option>
+                    <option value="Business">Business</option>
+                  </select>
+                </div>
+              </div>
+
+              <hr />
+
+              {/* CONTACT INFORMATION */}
+              <h6 className="fw-bold mb-3">Contact Information</h6>
+
+              <div className="row">
+                <div className="col-md-6 mb-3">
+                  <label className="form-label">Phone *</label>
+
+                  <input
+                    type="tel"
+                    className="form-control"
+                    placeholder="01700000000"
+                    value={phone}
+                    disabled={loading}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </div>
+
+                <div className="col-md-6 mb-3">
+                  <label className="form-label">Email *</label>
+
+                  <input
+                    type="email"
+                    className="form-control"
+                    placeholder="example@gmail.com"
+                    value={email}
+                    disabled={loading}
+                    onChange={(e) => setEmail(e.target.value)}
                   />
                 </div>
               </div>
