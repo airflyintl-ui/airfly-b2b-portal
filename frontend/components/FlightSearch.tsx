@@ -912,42 +912,104 @@ export default function FlightSearch() {
   };
 
   const confirmDetails = () => {
-  setError("");
+    setError("");
 
-  // Admin Manual Inventory flight
-  if (selectedManualFlight) {
-    if (!selectedManualFlight.id) {
-      setError("Invalid flight. Please select another flight.");
+    // Only Admin Manual Inventory flights can continue to the booking page.
+    if (selectedManualFlight) {
+      if (!selectedManualFlight.id) {
+        setError("Invalid flight. Please select another flight.");
+        return;
+      }
+
+      const adults = Number(form.adults);
+      const children = Number(form.children);
+      const infants = Number(form.infants);
+      const totalPassengers = adults + children + infants;
+      const requiredSeats = adults + children;
+
+      if (adults < 1) {
+        setError("At least one adult passenger is required.");
+        return;
+      }
+
+      if (infants > adults) {
+        setError("Infants cannot be more than adults.");
+        return;
+      }
+
+      if (totalPassengers > 9) {
+        setError("Maximum 9 passengers are allowed per booking.");
+        return;
+      }
+
+      if (passengers.length !== totalPassengers) {
+        setError("Passenger information is incomplete. Please review passenger details.");
+        return;
+      }
+
+      if (Number(selectedManualFlight.available_seats) < requiredSeats) {
+        setError("Not enough available seats for this booking.");
+        return;
+      }
+
+      if (!contact.email.trim() || !contact.phone.trim()) {
+        setError("Please enter contact email and phone number.");
+        return;
+      }
+
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailPattern.test(contact.email.trim())) {
+        setError("Please enter a valid contact email address.");
+        return;
+      }
+
+      const bookingDetails = {
+        passengers: passengers.map((passenger) => ({
+          passenger_type: passenger.type,
+          first_name: passenger.firstName.trim(),
+          last_name: passenger.lastName.trim(),
+          date_of_birth: passenger.dateOfBirth || null,
+          gender: passenger.gender || null,
+          nationality: passenger.nationality.trim() || null,
+          passport_number: passenger.passportNumber.trim() || null,
+          passport_expiry: passenger.passportExpiry || null,
+        })),
+        contact: {
+          email: contact.email.trim(),
+          phone: contact.phone.trim(),
+        },
+        adults,
+        children,
+        infants,
+        journey_type: tripType === "roundtrip" ? "Round Trip" : "One Way",
+        travel_class: "Economy",
+      };
+
+      try {
+        localStorage.setItem(
+          "selected_flight",
+          JSON.stringify(selectedManualFlight)
+        );
+        localStorage.setItem(
+          "booking_details",
+          JSON.stringify(bookingDetails)
+        );
+
+        router.push("/booking");
+      } catch {
+        setError("Unable to save booking details. Please try again.");
+      }
+
       return;
     }
 
-    if (Number(selectedManualFlight.available_seats) < 1) {
-      setError("No available seats for this flight.");
-      return;
-    }
-
-    try {
-      localStorage.setItem(
-        "selected_flight",
-        JSON.stringify(selectedManualFlight)
-      );
-
-      router.push("/booking");
-      return;
-    } catch {
-      setError("Unable to save flight details. Please try again.");
-      return;
-    }
-  }
-
-  // Sandbox flights are test only
-  setReviewStep("completed");
-
-  window.scrollTo({
-    top: 0,
-    behavior: "smooth",
-  });
-};
+    // Sandbox flights are test only and cannot be booked.
+    setReviewStep("completed");
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
+  };
 
   // Search flights
 
