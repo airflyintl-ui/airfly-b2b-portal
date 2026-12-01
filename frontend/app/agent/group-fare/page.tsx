@@ -16,8 +16,8 @@ type GroupFareDate = {
   transit_minutes: number;
   connection_type: string;
   stops: number;
-  total_seats: number;
-  available_seats: number;
+  total_seats?: number;
+  available_seats?: number;
   is_active: boolean;
 };
 
@@ -30,8 +30,8 @@ type GroupFareOffer = {
   return_date?: string | null;
   fare: number | string;
   currency: string;
-  total_seats: number;
-  available_seats: number;
+  total_seats?: number;
+  available_seats?: number;
   notice_text?: string | null;
   description?: string | null;
   terms_conditions?: string | null;
@@ -75,6 +75,14 @@ type RequestFormState = {
   contact_email: string;
 };
 
+const MAX_DOCUMENTS = 10;
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const ALLOWED_FILE_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+];
+
 export default function AgentGroupFarePage() {
   const router = useRouter();
 
@@ -84,7 +92,7 @@ export default function AgentGroupFarePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [uploadedDocument, setUploadedDocument] = useState<File | null>(null);
+  const [uploadedDocuments, setUploadedDocuments] = useState<File[]>([]);
 
   const [form, setForm] = useState<RequestFormState>({
     offer_id: "",
@@ -95,12 +103,14 @@ export default function AgentGroupFarePage() {
     contact_email: "",
   });
 
+  const loginUrl = "/login?returnTo=%2Fagent%2Fgroup-fare";
+
   const loadData = useCallback(async () => {
     try {
       const token = localStorage.getItem("token");
 
       if (!token) {
-       router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
+        router.push(loginUrl);
         return;
       }
 
@@ -127,7 +137,7 @@ export default function AgentGroupFarePage() {
         requestResponse.status === 403
       ) {
         localStorage.removeItem("token");
-        router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
+        router.push(loginUrl);
         return;
       }
 
@@ -181,10 +191,6 @@ export default function AgentGroupFarePage() {
     selectedOffer?.dates && selectedOffer.dates.length > 0
   );
 
-  const availableSeats = selectedDate
-    ? selectedDate.available_seats
-    : selectedOffer?.available_seats ?? 0;
-
   const formatDate = (date?: string | null) => {
     if (!date) return "-";
 
@@ -234,6 +240,37 @@ export default function AgentGroupFarePage() {
     }));
   };
 
+  const handleDocumentChange = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    setError("");
+    const files = Array.from(event.target.files || []);
+
+    if (files.length > MAX_DOCUMENTS) {
+      setError(`You can upload a maximum of ${MAX_DOCUMENTS} documents.`);
+      event.target.value = "";
+      setUploadedDocuments([]);
+      return;
+    }
+
+    const invalidFile = files.find(
+      (file) =>
+        file.size > MAX_FILE_SIZE ||
+        !ALLOWED_FILE_TYPES.includes(file.type)
+    );
+
+    if (invalidFile) {
+      setError(
+        `${invalidFile.name}: Only PDF, JPG, JPEG and PNG files up to 5 MB are allowed.`
+      );
+      event.target.value = "";
+      setUploadedDocuments([]);
+      return;
+    }
+
+    setUploadedDocuments(files);
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
@@ -267,13 +304,21 @@ export default function AgentGroupFarePage() {
       return;
     }
 
-    if (passengerCount > availableSeats) {
-      setError(`Only ${availableSeats} seats are currently available.`);
+    if (uploadedDocuments.length > MAX_DOCUMENTS) {
+      setError(`You can upload a maximum of ${MAX_DOCUMENTS} documents.`);
       return;
     }
 
-    if (uploadedDocument && uploadedDocument.size > 5 * 1024 * 1024) {
-      setError("Document size must not exceed 5 MB.");
+    const invalidFile = uploadedDocuments.find(
+      (file) =>
+        file.size > MAX_FILE_SIZE ||
+        !ALLOWED_FILE_TYPES.includes(file.type)
+    );
+
+    if (invalidFile) {
+      setError(
+        `${invalidFile.name}: Only PDF, JPG, JPEG and PNG files up to 5 MB are allowed.`
+      );
       return;
     }
 
@@ -283,7 +328,7 @@ export default function AgentGroupFarePage() {
       const token = localStorage.getItem("token");
 
       if (!token) {
-        router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
+        router.push(loginUrl);
         return;
       }
 
@@ -303,9 +348,9 @@ export default function AgentGroupFarePage() {
         body.append("contact_email", form.contact_email.trim());
       }
 
-      if (uploadedDocument) {
-        body.append("document", uploadedDocument);
-      }
+      uploadedDocuments.forEach((file) => {
+        body.append("documents[]", file);
+      });
 
       const response = await fetch(`${API}/group-fare-requests`, {
         method: "POST",
@@ -320,7 +365,7 @@ export default function AgentGroupFarePage() {
 
       if (response.status === 401 || response.status === 403) {
         localStorage.removeItem("token");
-        router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
+        router.push(loginUrl);
         return;
       }
 
@@ -347,10 +392,10 @@ export default function AgentGroupFarePage() {
         contact_email: "",
       });
 
-      setUploadedDocument(null);
+      setUploadedDocuments([]);
 
       const fileInput = window.document.getElementById(
-        "groupFareDocument"
+        "groupFareDocuments"
       ) as HTMLInputElement | null;
 
       if (fileInput) {
@@ -373,7 +418,7 @@ export default function AgentGroupFarePage() {
         <div>
           <h2 className="fw-bold mb-1">Group Fare Management</h2>
           <p className="text-muted mb-0">
-            View available group fares and submit your booking requests.
+            View group fares and submit your booking requests.
           </p>
         </div>
 
@@ -437,7 +482,10 @@ export default function AgentGroupFarePage() {
                             <div className="small fw-semibold mb-1">
                               Group Fare Notice
                             </div>
-                            <p className="mb-0" style={{ whiteSpace: "pre-wrap" }}>
+                            <p
+                              className="mb-0"
+                              style={{ whiteSpace: "pre-wrap" }}
+                            >
                               {offer.notice_text}
                             </p>
                           </div>
@@ -457,9 +505,6 @@ export default function AgentGroupFarePage() {
                                 Return: {formatDate(offer.return_date)}
                               </p>
                             )}
-                            <p className="mb-2">
-                              Seats: {offer.available_seats} / {offer.total_seats}
-                            </p>
                             <h5 className="fw-bold text-primary">
                               {formatFare(offer.fare, offer.currency)}
                             </h5>
@@ -469,7 +514,7 @@ export default function AgentGroupFarePage() {
                         {offer.dates && offer.dates.length > 0 && (
                           <div className="mt-3">
                             <h6 className="fw-bold mb-3">
-                              Available Departure Dates
+                              Departure Dates
                             </h6>
 
                             {offer.dates.map((date) => (
@@ -477,14 +522,9 @@ export default function AgentGroupFarePage() {
                                 key={date.id}
                                 className="border rounded-3 p-3 mb-3"
                               >
-                                <div className="d-flex justify-content-between align-items-start gap-2">
-                                  <strong>
-                                    {formatDate(date.departure_date)}
-                                  </strong>
-                                  <span className="badge bg-success">
-                                    {date.available_seats} Seats
-                                  </span>
-                                </div>
+                                <strong>
+                                  {formatDate(date.departure_date)}
+                                </strong>
 
                                 <div className="mt-2">
                                   <div>
@@ -509,10 +549,6 @@ export default function AgentGroupFarePage() {
                                       date.transit_hours,
                                       date.transit_minutes
                                     )}
-                                  </div>
-                                  <div className="small text-muted">
-                                    Seats: {date.available_seats} /{" "}
-                                    {date.total_seats}
                                   </div>
                                 </div>
 
@@ -546,18 +582,12 @@ export default function AgentGroupFarePage() {
                           className="btn btn-outline-primary w-100 mt-3"
                           onClick={() => {
                             handleOfferChange(String(offer.id));
-                            window.scrollTo({
-                              top: 0,
-                              behavior: "smooth",
-                            });
-                            window.setTimeout(() => {
-                              window.document
-                                .getElementById("groupFareRequestForm")
-                                ?.scrollIntoView({ behavior: "smooth" });
-                            }, 100);
+                            window.document
+                              .getElementById("groupFareRequestForm")
+                              ?.scrollIntoView({ behavior: "smooth" });
                           }}
                         >
-                          Select This Offer
+                          Book Now
                         </button>
                       </div>
                     </div>
@@ -615,7 +645,6 @@ export default function AgentGroupFarePage() {
                         setForm((previous) => ({
                           ...previous,
                           offer_date_id: event.target.value,
-                          passenger_count: "1",
                         }))
                       }
                       required
@@ -625,8 +654,7 @@ export default function AgentGroupFarePage() {
                         <option key={date.id} value={date.id}>
                           {formatDate(date.departure_date)} |{" "}
                           {date.airline_name} | {date.flight_number} |{" "}
-                          {formatFare(date.fare, date.currency)} |{" "}
-                          {date.available_seats} seats
+                          {formatFare(date.fare, date.currency)}
                         </option>
                       ))}
                     </select>
@@ -683,11 +711,6 @@ export default function AgentGroupFarePage() {
                       <strong>Fare:</strong>{" "}
                       {formatFare(selectedDate.fare, selectedDate.currency)}
                     </div>
-                    <div>
-                      <strong>Available Seats:</strong>{" "}
-                      {selectedDate.available_seats} /{" "}
-                      {selectedDate.total_seats}
-                    </div>
                   </div>
                 )}
 
@@ -702,8 +725,6 @@ export default function AgentGroupFarePage() {
                     <br />
                     Fare:{" "}
                     {formatFare(selectedOffer.fare, selectedOffer.currency)}
-                    <br />
-                    Available seats: {selectedOffer.available_seats}
                   </div>
                 )}
 
@@ -716,7 +737,6 @@ export default function AgentGroupFarePage() {
                       type="number"
                       className="form-control"
                       min="1"
-                      max={availableSeats || undefined}
                       value={form.passenger_count}
                       onChange={(event) =>
                         setForm((previous) => ({
@@ -783,20 +803,35 @@ export default function AgentGroupFarePage() {
 
                   <div className="col-12">
                     <label className="form-label fw-semibold">
-                      Supporting Document (Optional)
+                      Supporting Documents (Optional)
                     </label>
                     <input
-                      id="groupFareDocument"
+                      id="groupFareDocuments"
                       type="file"
                       className="form-control"
                       accept=".pdf,.jpg,.jpeg,.png"
-                      onChange={(event) =>
-                        setUploadedDocument(event.target.files?.[0] || null)
-                      }
+                      multiple
+                      onChange={handleDocumentChange}
                     />
-                    <small className="text-muted">
-                      PDF, JPG, JPEG or PNG. Maximum 5 MB.
+                    <small className="text-muted d-block mt-1">
+                      PDF, JPG, JPEG or PNG. Maximum 10 files, 5 MB per file.
                     </small>
+
+                    {uploadedDocuments.length > 0 && (
+                      <div className="mt-3">
+                        <strong className="small">
+                          Selected Documents ({uploadedDocuments.length}/10)
+                        </strong>
+                        <ul className="small mt-2 mb-0">
+                          {uploadedDocuments.map((file, index) => (
+                            <li key={`${file.name}-${index}`}>
+                              {file.name} (
+                              {(file.size / (1024 * 1024)).toFixed(2)} MB)
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -900,7 +935,9 @@ export default function AgentGroupFarePage() {
                               {request.status.toUpperCase()}
                             </span>
                           </td>
-                          <td>{request.admin_note || "-"}</td>
+                          <td>
+                            {request.admin_note || "-"}
+                          </td>
                         </tr>
                       );
                     })}
