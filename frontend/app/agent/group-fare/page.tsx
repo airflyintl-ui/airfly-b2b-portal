@@ -100,7 +100,7 @@ export default function AgentGroupFarePage() {
       const token = localStorage.getItem("token");
 
       if (!token) {
-        router.push("/login");
+       router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
         return;
       }
 
@@ -127,7 +127,7 @@ export default function AgentGroupFarePage() {
         requestResponse.status === 403
       ) {
         localStorage.removeItem("token");
-        router.push("/login");
+        router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
         return;
       }
 
@@ -283,7 +283,7 @@ export default function AgentGroupFarePage() {
       const token = localStorage.getItem("token");
 
       if (!token) {
-        router.push("/login");
+        router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
         return;
       }
 
@@ -320,7 +320,7 @@ export default function AgentGroupFarePage() {
 
       if (response.status === 401 || response.status === 403) {
         localStorage.removeItem("token");
-        router.push("/login");
+        router.push("/login?returnTo=%2Fagent%2Fgroup-fares");
         return;
       }
 
