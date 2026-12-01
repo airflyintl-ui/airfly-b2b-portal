@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import API from "@/services/api";
 
 type GroupFareDate = {
@@ -16,8 +16,6 @@ type GroupFareDate = {
   transit_minutes?: number | null;
   connection_type?: string | null;
   stops?: number | null;
-  total_seats: number;
-  available_seats: number;
   is_active: boolean;
 };
 
@@ -30,8 +28,6 @@ type GroupFareOffer = {
   departure_date?: string;
   fare?: number | string;
   currency?: string;
-  total_seats?: number;
-  available_seats?: number;
   dates?: GroupFareDate[];
 };
 
@@ -66,6 +62,8 @@ function formatFare(fare?: number | string, currency = "BDT") {
 }
 
 export default function GroupFareNotice() {
+  const router = useRouter();
+
   const [offers, setOffers] = useState<GroupFareOffer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -111,6 +109,23 @@ export default function GroupFareNotice() {
     return () => controller.abort();
   }, []);
 
+  function handleBookNow() {
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("token")
+        : null;
+
+    const returnPath = "/agent/group-fare";
+
+    if (token) {
+      router.push(returnPath);
+    } else {
+      router.push(
+        `/login?returnTo=${encodeURIComponent(returnPath)}`
+      );
+    }
+  }
+
   return (
     <section
       id="group-fares"
@@ -149,7 +164,7 @@ export default function GroupFareNotice() {
           </h2>
 
           <p style={{ color: "#627d98", margin: 0 }}>
-            Explore available group fares and submit your booking request.
+            Explore our special group fares and submit your booking request.
           </p>
         </div>
 
@@ -160,7 +175,9 @@ export default function GroupFareNotice() {
         )}
 
         {!loading && error && (
-          <p style={{ textAlign: "center", color: "#c0392b" }}>{error}</p>
+          <p style={{ textAlign: "center", color: "#c0392b" }}>
+            {error}
+          </p>
         )}
 
         {!loading && !error && offers.length === 0 && (
@@ -208,7 +225,8 @@ export default function GroupFareNotice() {
                 </div>
 
                 <h3 style={{ margin: "7px 0 0", fontSize: "21px" }}>
-                  {offer.origin || "Origin"} → {offer.destination || "Destination"}
+                  {offer.origin || "Origin"} →{" "}
+                  {offer.destination || "Destination"}
                 </h3>
               </div>
 
@@ -287,10 +305,6 @@ export default function GroupFareNotice() {
                           {date.stops != null && (
                             <div>Stops: {date.stops}</div>
                           )}
-
-                          <div>
-                            Available Seats: {date.available_seats}
-                          </div>
                         </div>
                       </div>
                     ))}
@@ -314,29 +328,28 @@ export default function GroupFareNotice() {
                     <strong style={{ color: "#0875c9" }}>
                       {formatFare(offer.fare, offer.currency)}
                     </strong>
-
-                    <p style={{ color: "#627d98", fontSize: "13px" }}>
-                      Available Seats: {offer.available_seats ?? "Contact us"}
-                    </p>
                   </div>
                 )}
 
-                <Link
-                  href="/agent/group-fares"
+                <button
+                  type="button"
+                  onClick={handleBookNow}
                   style={{
                     display: "block",
+                    width: "100%",
                     textAlign: "center",
                     background: "#0875c9",
                     color: "#ffffff",
                     padding: "12px 16px",
                     borderRadius: "8px",
                     fontWeight: 700,
-                    textDecoration: "none",
+                    border: "none",
+                    cursor: "pointer",
                     marginTop: "16px",
                   }}
                 >
                   Book Now / Request Booking
-                </Link>
+                </button>
               </div>
             </article>
           ))}
