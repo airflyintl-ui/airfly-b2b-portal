@@ -25,6 +25,12 @@ type GroupFareDate = {
   is_active: boolean;
 };
 
+type ParsedDate = GroupFareDate & {
+  airline_code?: string;
+  notice_food?: string;
+  notice_tag?: string;
+};
+
 type GroupFareOffer = {
   id: number;
   origin: string;
@@ -44,10 +50,6 @@ type GroupFareOffer = {
   created_at?: string;
 };
 
-type ParsedDate = GroupFareDate & {
-  airline_code?: string;
-};
-
 type SectorForm = {
   origin: string;
   destination: string;
@@ -60,6 +62,7 @@ type OfferForm = {
   return_date: string;
   description: string;
   terms_conditions: string;
+  status: FareStatus;
   sectors: SectorForm[];
 };
 
@@ -72,18 +75,9 @@ type ApiResponse = {
 };
 
 const MONTHS: Record<string, number> = {
-  JAN: 0,
-  FEB: 1,
-  MAR: 2,
-  APR: 3,
-  MAY: 4,
-  JUN: 5,
-  JUL: 6,
-  AUG: 7,
-  SEP: 8,
-  OCT: 9,
-  NOV: 10,
-  DEC: 11,
+  JAN: 0, FEB: 1, MAR: 2, APR: 3,
+  MAY: 4, JUN: 5, JUL: 6, AUG: 7,
+  SEP: 8, OCT: 9, NOV: 10, DEC: 11,
 };
 
 const emptyDate = (): ParsedDate => ({
@@ -108,6 +102,7 @@ const emptyForm: OfferForm = {
   return_date: "",
   description: "",
   terms_conditions: "",
+  status: "draft",
   sectors: [],
 };
 
@@ -116,7 +111,6 @@ function getErrorMessage(data: ApiResponse, fallback: string): string {
     const messages = Object.values(data.errors).flat();
     if (messages.length) return messages.join(" ");
   }
-
   return data.message || fallback;
 }
 
@@ -142,7 +136,9 @@ function formatFare(
   fare?: number | string | null,
   currency?: string | null
 ): string {
-  if (fare === null || fare === undefined || fare === "") return "Not set";
+  if (fare === null || fare === undefined || fare === "") {
+    return "Not set";
+  }
 
   const amount = Number(fare);
 
@@ -160,15 +156,18 @@ function emptySector(origin = "", destination = ""): SectorForm {
 }
 
 /**
- * Parse supported notice lines:
- *
+ * Supported examples:
  * DAC MCT OV 09,12 DEC
  * DAC SLL OV 04,10,16 DEC T-3.25
  * DAC DMM OV 09 DEC T-7
+ * DAC RUH OV 07 & 08 DEC T-2/5
+ * CGP MCT OV 14,16-28 DEC (M)
+ * CGP DXB FZ 15 DEC with food
  *
- * T-3.25 means 3 hours 25 minutes.
- * T-2:30 means 2 hours 30 minutes.
- * Ambiguous formats such as T-2/5 are not interpreted.
+ * Transit:
+ * T-3.25 = 3 hours 25 minutes
+ * T-2:30 = 2 hours 30 minutes
+ * T-2/5  = 2 hours 5 minutes
  */
 function parseNotice(notice: string, year: number): SectorForm[] {
   const grouped = new Map<string, SectorForm>();
@@ -179,32 +178,69 @@ function parseNotice(notice: string, year: number): SectorForm[] {
     .filter(Boolean);
 
   for (const line of lines) {
-    const match = line.match(
-      /^\s*([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+([\d,\s]+)\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b(.*)$/i
+    // Ignore headings such as FROM CHITTAGONG.
+    if (/^FROM\s+[A-Z\s]+$/.test(line)) continue;
+
+    const header = line.match(
+      /^([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+(.+)$/i
     );
 
-    if (!match) continue;
+    if (!header) continue;
 
-    const origin = match[1];
-    const destination = match[2];
-    const airlineCode = match[3];
-    const dayText = match[4];
-    const monthText = match[5];
-    const remaining = match[6] || "";
+    const origin = header[1];
+    const destination = header[2];
+    const airlineCode = header[3];
+    const remaining = header[4];
 
-    const month = MONTHS[monthText];
+    const monthMatch = remaining.match(
+      /\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/i
+    );
+
+    if (!monthMatch || monthMatch.index === undefined) continue;
+
+    const month = MONTHS[monthMatch[1]];
 
     if (month === undefined) continue;
 
-    const days = dayText
-      .match(/\d{1,2}/g)
-      ?.map(Number)
-      .filter((day) => day >= 1 && day <= 31);
+    const dayText = remaining.slice(0, monthMatch.index);
 
-    if (!days?.length) continue;
+    // Supports comma, ampersand and date ranges.
+    const dayMatches = Array.from(
+      dayText.matchAll(/(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g)
+    );
 
-    const transitMatch = remaining.match(
-      /\bT-(\d{1,2})(?:[.:](\d{1,2}))?\b/
+    const days: number[] = [];
+
+    for (const dayMatch of dayMatches) {
+      const startDay = Number(dayMatch[1]);
+      const endDay = dayMatch[2]
+        ? Number(dayMatch[2])
+        : startDay;
+
+      if (
+        startDay < 1 ||
+        startDay > 31 ||
+        endDay < 1 ||
+        endDay > 31 ||
+        endDay < startDay
+      ) {
+        continue;
+      }
+
+      for (let day = startDay; day <= endDay; day++) {
+        if (!days.includes(day)) days.push(day);
+      }
+    }
+
+    if (!days.length) continue;
+
+    const afterMonth = remaining.slice(
+      monthMatch.index + monthMatch[0].length
+    );
+
+    // T-2/5, T-3.25 and T-2:30.
+    const transitMatch = afterMonth.match(
+      /\bT-(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\b/i
     );
 
     const transitHours = transitMatch
@@ -216,6 +252,26 @@ function parseNotice(notice: string, year: number): SectorForm[] {
       : 0;
 
     if (transitMinutes > 59) continue;
+
+    const flightTagMatch = afterMonth.match(/\(([MN])\)/i);
+
+    let flightType: FlightType | null = null;
+
+    if (flightTagMatch?.[1] === "M") {
+      flightType = "Morning";
+    } else if (flightTagMatch?.[1] === "N") {
+      flightType = "Night";
+    }
+
+    let foodText = "";
+
+    if (/\b2\s*FOOD\b/i.test(afterMonth)) {
+      foodText = "2 food";
+    } else if (/\bWITH\s+FOOD\b/i.test(afterMonth)) {
+      foodText = "With food";
+    } else if (/\bFOOD\b/i.test(afterMonth)) {
+      foodText = "Food";
+    }
 
     const key = `${origin}-${destination}`;
 
@@ -234,7 +290,6 @@ function parseNotice(notice: string, year: number): SectorForm[] {
     for (const day of days) {
       const date = new Date(Date.UTC(year, month, day));
 
-      // Prevent invalid dates such as 31 FEB.
       if (
         date.getUTCFullYear() !== year ||
         date.getUTCMonth() !== month ||
@@ -258,9 +313,12 @@ function parseNotice(notice: string, year: number): SectorForm[] {
       sector.dates.push({
         ...emptyDate(),
         departure_date: departureDate,
+        airline_code: airlineCode,
         transit_hours: transitHours,
         transit_minutes: transitMinutes,
-        airline_code: airlineCode,
+        flight_type: flightType,
+        notice_food: foodText,
+        notice_tag: flightTagMatch?.[0] || "",
       });
     }
   }
@@ -384,7 +442,6 @@ export default function AdminGroupFaresPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<OfferForm>(emptyForm);
-
   const [noticePreview, setNoticePreview] = useState(false);
 
   const loadOffers = useCallback(async () => {
@@ -588,6 +645,7 @@ export default function AdminGroupFaresPage() {
       return_date: dateValue(offer.return_date),
       description: offer.description || "",
       terms_conditions: offer.terms_conditions || "",
+      status: offer.status || "draft",
       sectors: [
         {
           origin: offer.origin || "",
@@ -639,21 +697,13 @@ export default function AdminGroupFaresPage() {
     }
 
     for (let index = 0; index < sector.dates.length; index++) {
-      const message = validateDateForPublish(
-        sector.dates[index],
-        index
-      );
-
+      const message = validateDateForPublish(sector.dates[index], index);
       if (message) return message;
     }
 
     return null;
   }
 
-  /**
-   * Save parsed sectors as separate Draft offers.
-   * Incomplete fare and inventory fields are intentionally sent as null.
-   */
   async function saveDrafts() {
     const token = localStorage.getItem("admin_token");
 
@@ -740,7 +790,6 @@ export default function AdminGroupFaresPage() {
       }
 
       alert("Group Fare Draft(s) saved successfully.");
-
       resetForm();
       await loadOffers();
     } catch (err: unknown) {
@@ -754,10 +803,6 @@ export default function AdminGroupFaresPage() {
     }
   }
 
-  /**
-   * Save a single offer.
-   * Publishing is validated on the frontend and again on the backend.
-   */
   async function saveOffer(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
@@ -847,7 +892,6 @@ export default function AdminGroupFaresPage() {
       }
 
       alert(data.message || "Group Fare offer saved successfully.");
-
       resetForm();
       await loadOffers();
     } catch (err: unknown) {
@@ -888,31 +932,34 @@ export default function AdminGroupFaresPage() {
             return;
           }
         }
-      } else {
-        if (
-          !offer.airline_name ||
-          !offer.departure_date ||
-          offer.fare == null ||
-          offer.total_seats == null ||
-          offer.available_seats == null
-        ) {
-          alert("Please complete all required fare details before publishing.");
-          openEditForm(offer);
-          return;
-        }
+      } else if (
+        !offer.airline_name ||
+        !offer.departure_date ||
+        offer.fare == null ||
+        offer.total_seats == null ||
+        offer.available_seats == null
+      ) {
+        alert(
+          "Please complete all required fare details before publishing."
+        );
+        openEditForm(offer);
+        return;
       }
     }
 
     try {
-      const response = await fetch(`${API}/admin/group-fares/${offer.id}`, {
-        method: "PUT",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ status }),
-      });
+      const response = await fetch(
+        `${API}/admin/group-fares/${offer.id}`,
+        {
+          method: "PUT",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ status }),
+        }
+      );
 
       const data: ApiResponse = await response.json();
 
@@ -953,13 +1000,16 @@ export default function AdminGroupFaresPage() {
     }
 
     try {
-      const response = await fetch(`${API}/admin/group-fares/${offer.id}`, {
-        method: "DELETE",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const response = await fetch(
+        `${API}/admin/group-fares/${offer.id}`,
+        {
+          method: "DELETE",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
 
       const data: ApiResponse = await response.json();
 
@@ -977,9 +1027,7 @@ export default function AdminGroupFaresPage() {
       alert(data.message || "Offer deleted successfully.");
       await loadOffers();
     } catch (err: unknown) {
-      alert(
-        err instanceof Error ? err.message : "Delete failed."
-      );
+      alert(err instanceof Error ? err.message : "Delete failed.");
     }
   }
 
@@ -1042,7 +1090,9 @@ export default function AdminGroupFaresPage() {
           <div className="card-body p-4">
             <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
               <h5 className="fw-bold mb-0">
-                {editingId ? "Edit Group Fare Offer" : "Create Group Fare Notice"}
+                {editingId
+                  ? "Edit Group Fare Offer"
+                  : "Create Group Fare Notice"}
               </h5>
 
               <button
@@ -1065,7 +1115,9 @@ export default function AdminGroupFaresPage() {
                   <textarea
                     className="form-control"
                     rows={5}
-                    placeholder={"DAC MCT OV 09,12 DEC\nDAC SLL OV 04,10,16 DEC T-3.25"}
+                    placeholder={
+                      "DAC MCT OV 09,12 DEC\nDAC SLL OV 04,10,16 DEC T-3.25"
+                    }
                     value={form.notice_text}
                     onChange={(e) =>
                       updateField("notice_text", e.target.value)
@@ -1073,8 +1125,8 @@ export default function AdminGroupFaresPage() {
                   />
 
                   <small className="text-muted">
-                    Paste your group fare notice. Each supported sector will
-                    be grouped separately.
+                    Paste your group fare notice. Each supported sector
+                    will be grouped separately.
                   </small>
                 </div>
 
@@ -1094,6 +1146,7 @@ export default function AdminGroupFaresPage() {
                     }
                     required
                   />
+
                   <small className="text-muted">
                     Year is entered by Admin; it is not guessed by the parser.
                   </small>
@@ -1131,6 +1184,7 @@ export default function AdminGroupFaresPage() {
                     <option value="published">Published</option>
                     <option value="unpublished">Unpublished</option>
                   </select>
+
                   {!editingId && (
                     <small className="text-muted">
                       New parsed notices are first saved as Drafts.
@@ -1153,6 +1207,7 @@ export default function AdminGroupFaresPage() {
                   <label className="form-label fw-semibold">
                     Description
                   </label>
+
                   <textarea
                     className="form-control"
                     rows={2}
@@ -1167,6 +1222,7 @@ export default function AdminGroupFaresPage() {
                   <label className="form-label fw-semibold">
                     Terms & Conditions
                   </label>
+
                   <textarea
                     className="form-control"
                     rows={2}
@@ -1208,9 +1264,7 @@ export default function AdminGroupFaresPage() {
                       key={`${sector.origin}-${sector.destination}-${sectorIndex}`}
                     >
                       <div className="card-header bg-light d-flex justify-content-between align-items-center flex-wrap gap-2">
-                        <strong>
-                          Sector #{sectorIndex + 1}
-                        </strong>
+                        <strong>Sector #{sectorIndex + 1}</strong>
 
                         {form.sectors.length > 1 && (
                           <button
@@ -1229,6 +1283,7 @@ export default function AdminGroupFaresPage() {
                             <label className="form-label fw-semibold">
                               Origin *
                             </label>
+
                             <input
                               className="form-control text-uppercase"
                               maxLength={10}
@@ -1255,6 +1310,7 @@ export default function AdminGroupFaresPage() {
                             <label className="form-label fw-semibold">
                               Destination *
                             </label>
+
                             <input
                               className="form-control text-uppercase"
                               maxLength={10}
@@ -1326,6 +1382,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Departure Date *
                                 </label>
+
                                 <input
                                   type="date"
                                   className="form-control"
@@ -1346,6 +1403,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Airline Name
                                 </label>
+
                                 <input
                                   className="form-control"
                                   value={date.airline_name ?? ""}
@@ -1365,6 +1423,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Flight Number
                                 </label>
+
                                 <input
                                   className="form-control text-uppercase"
                                   value={date.flight_number ?? ""}
@@ -1381,9 +1440,8 @@ export default function AdminGroupFaresPage() {
                               </div>
 
                               <div className="col-md-3">
-                                <label className="form-label">
-                                  Fare
-                                </label>
+                                <label className="form-label">Fare</label>
+
                                 <input
                                   type="number"
                                   min="0"
@@ -1403,9 +1461,8 @@ export default function AdminGroupFaresPage() {
                               </div>
 
                               <div className="col-md-3">
-                                <label className="form-label">
-                                  Currency
-                                </label>
+                                <label className="form-label">Currency</label>
+
                                 <select
                                   className="form-select"
                                   value={date.currency}
@@ -1430,6 +1487,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Flight Type
                                 </label>
+
                                 <select
                                   className="form-select"
                                   value={date.flight_type ?? ""}
@@ -1438,7 +1496,7 @@ export default function AdminGroupFaresPage() {
                                       sectorIndex,
                                       dateIndex,
                                       "flight_type",
-                                      e.target.value || null
+                                      (e.target.value || null) as FlightType | null
                                     )
                                   }
                                 >
@@ -1454,6 +1512,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Connection Type
                                 </label>
+
                                 <select
                                   className="form-select"
                                   value={date.connection_type ?? ""}
@@ -1462,7 +1521,7 @@ export default function AdminGroupFaresPage() {
                                       sectorIndex,
                                       dateIndex,
                                       "connection_type",
-                                      e.target.value || null
+                                      (e.target.value || null) as ConnectionType | null
                                     )
                                   }
                                 >
@@ -1476,6 +1535,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Transit Hours
                                 </label>
+
                                 <input
                                   type="number"
                                   min="0"
@@ -1496,6 +1556,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Transit Minutes
                                 </label>
+
                                 <input
                                   type="number"
                                   min="0"
@@ -1514,9 +1575,8 @@ export default function AdminGroupFaresPage() {
                               </div>
 
                               <div className="col-md-2">
-                                <label className="form-label">
-                                  Stops
-                                </label>
+                                <label className="form-label">Stops</label>
+
                                 <input
                                   type="number"
                                   min="0"
@@ -1537,6 +1597,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Total Seats
                                 </label>
+
                                 <input
                                   type="number"
                                   min="0"
@@ -1558,6 +1619,7 @@ export default function AdminGroupFaresPage() {
                                 <label className="form-label">
                                   Available Seats
                                 </label>
+
                                 <input
                                   type="number"
                                   min="0"
@@ -1578,8 +1640,16 @@ export default function AdminGroupFaresPage() {
 
                             <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
                               <small className="text-muted">
+                                {date.airline_code
+                                  ? `Notice airline code: ${date.airline_code}`
+                                  : "Airline code: Not set"}
+                                {" · "}
                                 Transit: {date.transit_hours}h{" "}
                                 {date.transit_minutes}m
+                                {" · "}
+                                {date.notice_tag || "No M/N tag"}
+                                {" · "}
+                                {date.notice_food || "Food not specified"}
                                 {" · "}
                                 {date.connection_type || "Connection not set"}
                                 {" · "}
@@ -1643,7 +1713,9 @@ export default function AdminGroupFaresPage() {
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
             <div>
-              <h5 className="fw-bold mb-1">Existing Group Fare Offers</h5>
+              <h5 className="fw-bold mb-1">
+                Existing Group Fare Offers
+              </h5>
               <small className="text-muted">
                 Manage Draft, Published and Unpublished offers.
               </small>
@@ -1671,7 +1743,9 @@ export default function AdminGroupFaresPage() {
           {loading ? (
             <div className="text-center py-5">
               <div className="spinner-border text-primary" role="status" />
-              <p className="text-muted mt-2 mb-0">Loading offers...</p>
+              <p className="text-muted mt-2 mb-0">
+                Loading offers...
+              </p>
             </div>
           ) : filteredOffers.length === 0 ? (
             <div className="alert alert-light border mb-0">
