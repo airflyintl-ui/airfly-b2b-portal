@@ -17,6 +17,13 @@ type GroupFareOffer = {
   total_seats: number;
 };
 
+type GroupFareRequestDocument = {
+  id: number;
+  original_name: string;
+  mime_type?: string | null;
+  file_size?: number | null;
+};
+
 type GroupFareRequest = {
   id: number;
   group_fare_offer_id: number;
@@ -42,6 +49,7 @@ type GroupFareRequest = {
   contact_number: string;
   contact_email?: string | null;
   document_path?: string | null;
+  documents?: GroupFareRequestDocument[];
   status: string;
   admin_note?: string | null;
   created_at?: string;
@@ -72,9 +80,7 @@ export default function AdminGroupFareRequestsPage() {
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
-  const [documentLoading, setDocumentLoading] = useState<
-    "preview" | "download" | null
-  >(null);
+  const [documentLoading, setDocumentLoading] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -185,14 +191,20 @@ export default function AdminGroupFareRequestsPage() {
   const getRequestRoute = (request: GroupFareRequest) =>
     `${request.offer?.origin || "-"} → ${request.offer?.destination || "-"}`;
 
-  const handleDocument = async (action: "preview" | "download") => {
-    if (!selected?.document_path) return;
+  const handleDocument = async (
+    action: "preview" | "download",
+    documentId?: number,
+    originalName?: string
+  ) => {
+    if (!selected) return;
+    if (documentId === undefined && !selected.document_path) return;
 
+    const loadingKey = `${documentId ?? "legacy"}-${action}`;
     const previewWindow =
       action === "preview" ? window.open("about:blank", "_blank") : null;
 
     try {
-      setDocumentLoading(action);
+      setDocumentLoading(loadingKey);
       setError("");
 
       const token = localStorage.getItem("admin_token");
@@ -203,20 +215,20 @@ export default function AdminGroupFareRequestsPage() {
         return;
       }
 
-      const endpoint =
-        action === "preview" ? "preview" : "download";
+      const endpoint = action === "preview" ? "preview" : "download";
+      const documentUrl =
+        documentId !== undefined
+          ? `${API}/admin/group-fare-requests/${selected.id}/documents/${documentId}/${endpoint}`
+          : `${API}/admin/group-fare-requests/${selected.id}/document/${endpoint}`;
 
-      const response = await fetch(
-        `${API}/admin/group-fare-requests/${selected.id}/document/${endpoint}`,
-        {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "*/*",
-          },
-          cache: "no-store",
-        }
-      );
+      const response = await fetch(documentUrl, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "*/*",
+        },
+        cache: "no-store",
+      });
 
       if (response.status === 401 || response.status === 403) {
         previewWindow?.close();
@@ -229,7 +241,6 @@ export default function AdminGroupFareRequestsPage() {
         const data = (await response.json().catch(() => null)) as
           | ApiResponse
           | null;
-
         throw new Error(
           data?.message || "Unable to access the uploaded document."
         );
@@ -247,7 +258,8 @@ export default function AdminGroupFareRequestsPage() {
       } else {
         const link = document.createElement("a");
         link.href = fileUrl;
-        link.download = `group-fare-request-${selected.id}-document`;
+        link.download =
+          originalName || `group-fare-request-${selected.id}-document`;
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -256,7 +268,6 @@ export default function AdminGroupFareRequestsPage() {
       window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
     } catch (err: unknown) {
       previewWindow?.close();
-
       setError(
         err instanceof Error
           ? err.message
@@ -723,14 +734,79 @@ export default function AdminGroupFareRequestsPage() {
                 </div>
 
                 <h6 className="fw-bold border-bottom pb-2 mb-3">
-                  Agent Uploaded Document
+                  Agent Uploaded Documents
                 </h6>
 
                 <div className="border rounded p-3 mb-4">
-                  {selected.document_path ? (
-                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                  {selected.documents && selected.documents.length > 0 ? (
+                    <div className="d-flex flex-column gap-3">
+                      {selected.documents.map((uploadedDocument) => {
+                        const previewKey = `${uploadedDocument.id}-preview`;
+                        const downloadKey = `${uploadedDocument.id}-download`;
+
+                        return (
+                          <div
+                            key={uploadedDocument.id}
+                            className="d-flex align-items-center justify-content-between flex-wrap gap-3 border-bottom pb-3"
+                          >
+                            <div>
+                              <strong className="d-block">
+                                {uploadedDocument.original_name ||
+                                  `Document #${uploadedDocument.id}`}
+                              </strong>
+                              <small className="text-muted">
+                                {uploadedDocument.mime_type || "Uploaded file"}
+                                {uploadedDocument.file_size
+                                  ? ` · ${(uploadedDocument.file_size / 1024 / 1024).toFixed(2)} MB`
+                                  : ""}
+                              </small>
+                            </div>
+
+                            <div className="d-flex gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-primary"
+                                onClick={() =>
+                                  void handleDocument(
+                                    "preview",
+                                    uploadedDocument.id,
+                                    uploadedDocument.original_name
+                                  )
+                                }
+                                disabled={documentLoading !== null}
+                              >
+                                {documentLoading === previewKey
+                                  ? "Opening..."
+                                  : "Preview"}
+                              </button>
+
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() =>
+                                  void handleDocument(
+                                    "download",
+                                    uploadedDocument.id,
+                                    uploadedDocument.original_name
+                                  )
+                                }
+                                disabled={documentLoading !== null}
+                              >
+                                {documentLoading === downloadKey
+                                  ? "Downloading..."
+                                  : "Download"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  {selected.document_path && (
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mt-2">
                       <div>
-                        <strong>Document uploaded</strong>
+                        <strong>Legacy uploaded document</strong>
                         <small className="d-block text-muted">
                           PDF, JPG, JPEG or PNG
                         </small>
@@ -743,7 +819,7 @@ export default function AdminGroupFareRequestsPage() {
                           onClick={() => void handleDocument("preview")}
                           disabled={documentLoading !== null}
                         >
-                          {documentLoading === "preview"
+                          {documentLoading === "legacy-preview"
                             ? "Opening..."
                             : "Preview"}
                         </button>
@@ -754,17 +830,20 @@ export default function AdminGroupFareRequestsPage() {
                           onClick={() => void handleDocument("download")}
                           disabled={documentLoading !== null}
                         >
-                          {documentLoading === "download"
+                          {documentLoading === "legacy-download"
                             ? "Downloading..."
                             : "Download"}
                         </button>
                       </div>
                     </div>
-                  ) : (
+                  )}
+
+                  {(!selected.documents || selected.documents.length === 0) &&
+                  !selected.document_path ? (
                     <p className="text-muted mb-0">
                       No document uploaded by the agent. Document upload is optional.
                     </p>
-                  )}
+                  ) : null}
                 </div>
 
                 <h6 className="fw-bold border-bottom pb-2 mb-3">
