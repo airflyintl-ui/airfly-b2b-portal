@@ -59,13 +59,13 @@ export default function Login() {
       }
 
       if (response.ok && data.success && data.token) {
-        // Clear previous Admin session
+        // Clear previous Admin session.
         localStorage.removeItem("admin_token");
 
-        // Save Agent authentication
+        // Save Agent authentication.
         localStorage.setItem("token", data.token);
 
-        // Save Agent information
+        // Save Agent information.
         localStorage.setItem(
           "agent",
           JSON.stringify(data.agent || {})
@@ -73,14 +73,15 @@ export default function Login() {
 
         alert("Login Successful");
 
-        // Return to Group Fare page if login was requested from there.
+        // Return to Group Fare page when requested.
         const returnTo = new URLSearchParams(
           window.location.search
         ).get("returnTo");
 
+        // Only allow the intended internal destination.
         const redirectPath =
-          returnTo === "/agent/group-fares"
-            ? "/agent/group-fares"
+          returnTo === "/agent/group-fare"
+            ? "/agent/group-fare"
             : "/dashboard";
 
         router.replace(redirectPath);
