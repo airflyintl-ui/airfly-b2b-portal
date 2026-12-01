@@ -4,6 +4,25 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import API from "../../../services/api";
 
+type FareStatus = "draft" | "published" | "unpublished";
+
+type GroupFareDate = {
+  id?: number;
+  departure_date: string;
+  airline_name: string;
+  flight_number: string;
+  fare: string | number;
+  currency: string;
+  flight_type: "Morning" | "Day" | "Evening" | "Night";
+  transit_hours: string | number;
+  transit_minutes: string | number;
+  connection_type: "Direct" | "Connecting";
+  stops: string | number;
+  total_seats: string | number;
+  available_seats: string | number;
+  is_active: boolean;
+};
+
 type GroupFareOffer = {
   id: number;
   airline_name: string;
@@ -15,9 +34,11 @@ type GroupFareOffer = {
   currency: string;
   total_seats: number;
   available_seats: number;
+  notice_text?: string | null;
   description?: string | null;
   terms_conditions?: string | null;
-  status: "draft" | "published" | "unpublished";
+  status: FareStatus;
+  dates?: GroupFareDate[];
   created_at?: string;
 };
 
@@ -30,33 +51,41 @@ type ApiResponse = {
 };
 
 type OfferForm = {
-  airline_name: string;
   origin: string;
   destination: string;
-  departure_date: string;
+  notice_text: string;
   return_date: string;
-  fare: string;
-  currency: string;
-  total_seats: string;
-  available_seats: string;
   description: string;
   terms_conditions: string;
-  status: "draft" | "published" | "unpublished";
+  status: FareStatus;
+  dates: GroupFareDate[];
 };
 
-const emptyForm: OfferForm = {
-  airline_name: "",
-  origin: "",
-  destination: "",
+const emptyDate = (): GroupFareDate => ({
   departure_date: "",
-  return_date: "",
+  airline_name: "",
+  flight_number: "",
   fare: "",
   currency: "BDT",
-  total_seats: "",
-  available_seats: "",
+  flight_type: "Morning",
+  transit_hours: 0,
+  transit_minutes: 0,
+  connection_type: "Direct",
+  stops: 0,
+  total_seats: 0,
+  available_seats: 0,
+  is_active: true,
+});
+
+const emptyForm: OfferForm = {
+  origin: "",
+  destination: "",
+  notice_text: "",
+  return_date: "",
   description: "",
   terms_conditions: "",
   status: "draft",
+  dates: [emptyDate()],
 };
 
 function getErrorMessage(data: ApiResponse, fallback: string) {
@@ -72,6 +101,28 @@ function getErrorMessage(data: ApiResponse, fallback: string) {
 
 function dateValue(value?: string | null) {
   return value ? value.slice(0, 10) : "";
+}
+
+function formatDuration(hours: number | string, minutes: number | string) {
+  return `${hours}h ${minutes}m`;
+}
+
+function makeDateFromLegacy(offer: GroupFareOffer): GroupFareDate {
+  return {
+    departure_date: dateValue(offer.departure_date),
+    airline_name: offer.airline_name || "",
+    flight_number: "",
+    fare: offer.fare,
+    currency: offer.currency || "BDT",
+    flight_type: "Morning",
+    transit_hours: 0,
+    transit_minutes: 0,
+    connection_type: "Direct",
+    stops: 0,
+    total_seats: offer.total_seats,
+    available_seats: offer.available_seats,
+    is_active: true,
+  };
 }
 
 export default function AdminGroupFaresPage() {
@@ -150,34 +201,93 @@ export default function AdminGroupFaresPage() {
     }));
   }
 
+  function updateDate(
+    index: number,
+    field: keyof GroupFareDate,
+    value: string | number | boolean
+  ) {
+    setForm((previous) => ({
+      ...previous,
+      dates: previous.dates.map((date, dateIndex) =>
+        dateIndex === index
+          ? { ...date, [field]: value }
+          : date
+      ),
+    }));
+  }
+
+  function addDate() {
+    setForm((previous) => ({
+      ...previous,
+      dates: [...previous.dates, emptyDate()],
+    }));
+  }
+
+  function removeDate(index: number) {
+    if (form.dates.length <= 1) {
+      alert("At least one departure date is required.");
+      return;
+    }
+
+    const selectedDate = form.dates[index];
+
+    if (selectedDate.id) {
+      alert(
+        "Existing date entries cannot be deleted from this screen. You can deactivate them instead."
+      );
+      return;
+    }
+
+    setForm((previous) => ({
+      ...previous,
+      dates: previous.dates.filter((_, dateIndex) => dateIndex !== index),
+    }));
+  }
+
   function resetForm() {
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      dates: [emptyDate()],
+    });
     setEditingId(null);
     setShowForm(false);
   }
 
   function openAddForm() {
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      dates: [emptyDate()],
+    });
     setEditingId(null);
     setShowForm(true);
   }
 
   function openEditForm(offer: GroupFareOffer) {
+    const existingDates =
+      offer.dates && offer.dates.length > 0
+        ? offer.dates.map((date) => ({
+            ...date,
+            departure_date: dateValue(date.departure_date),
+            fare: String(date.fare),
+            transit_hours: String(date.transit_hours),
+            transit_minutes: String(date.transit_minutes),
+            stops: String(date.stops),
+            total_seats: String(date.total_seats),
+            available_seats: String(date.available_seats),
+          }))
+        : [makeDateFromLegacy(offer)];
+
     setEditingId(offer.id);
 
     setForm({
-      airline_name: offer.airline_name,
       origin: offer.origin,
       destination: offer.destination,
-      departure_date: dateValue(offer.departure_date),
+      notice_text: offer.notice_text || offer.description || "",
       return_date: dateValue(offer.return_date),
-      fare: String(offer.fare),
-      currency: offer.currency,
-      total_seats: String(offer.total_seats),
-      available_seats: String(offer.available_seats),
       description: offer.description || "",
       terms_conditions: offer.terms_conditions || "",
       status: offer.status,
+      dates: existingDates,
     });
 
     setShowForm(true);
@@ -193,36 +303,73 @@ export default function AdminGroupFaresPage() {
       return;
     }
 
-    const totalSeats = Number(form.total_seats);
-    const availableSeats = Number(form.available_seats);
-    const fare = Number(form.fare);
-
-    if (
-      !Number.isFinite(fare) ||
-      !Number.isInteger(totalSeats) ||
-      !Number.isInteger(availableSeats) ||
-      fare < 0 ||
-      totalSeats < 0 ||
-      availableSeats < 0 ||
-      availableSeats > totalSeats
-    ) {
-      alert("Please enter valid fare and seat information.");
+    if (!form.dates.length) {
+      alert("Please add at least one departure date.");
       return;
     }
 
+    for (let index = 0; index < form.dates.length; index++) {
+      const date = form.dates[index];
+
+      const fare = Number(date.fare);
+      const hours = Number(date.transit_hours);
+      const minutes = Number(date.transit_minutes);
+      const stops = Number(date.stops);
+      const totalSeats = Number(date.total_seats);
+      const availableSeats = Number(date.available_seats);
+
+      if (
+        !date.departure_date ||
+        !date.airline_name.trim() ||
+        !date.flight_number.trim() ||
+        !Number.isFinite(fare) ||
+        fare < 0 ||
+        !Number.isInteger(hours) ||
+        hours < 0 ||
+        !Number.isInteger(minutes) ||
+        minutes < 0 ||
+        minutes > 59 ||
+        !Number.isInteger(stops) ||
+        stops < 0 ||
+        !Number.isInteger(totalSeats) ||
+        totalSeats < 0 ||
+        !Number.isInteger(availableSeats) ||
+        availableSeats < 0 ||
+        availableSeats > totalSeats
+      ) {
+        alert(
+          `Please check the information in Departure Date ${index + 1}.`
+        );
+        return;
+      }
+    }
+
+    const datesPayload = form.dates.map((date) => ({
+      ...(date.id ? { id: date.id } : {}),
+      departure_date: date.departure_date,
+      airline_name: date.airline_name.trim(),
+      flight_number: date.flight_number.trim().toUpperCase(),
+      fare: Number(date.fare),
+      currency: date.currency.toUpperCase(),
+      flight_type: date.flight_type,
+      transit_hours: Number(date.transit_hours),
+      transit_minutes: Number(date.transit_minutes),
+      connection_type: date.connection_type,
+      stops: Number(date.stops),
+      total_seats: Number(date.total_seats),
+      available_seats: Number(date.available_seats),
+      is_active: date.is_active,
+    }));
+
     const payload = {
-      airline_name: form.airline_name.trim(),
       origin: form.origin.trim().toUpperCase(),
       destination: form.destination.trim().toUpperCase(),
-      departure_date: form.departure_date,
+      notice_text: form.notice_text,
       return_date: form.return_date || null,
-      fare,
-      currency: form.currency.trim().toUpperCase(),
-      total_seats: totalSeats,
-      available_seats: availableSeats,
       description: form.description,
       terms_conditions: form.terms_conditions,
       status: form.status,
+      dates: datesPayload,
     };
 
     try {
@@ -283,18 +430,15 @@ export default function AdminGroupFaresPage() {
     }
 
     try {
-      const res = await fetch(
-        `${API}/admin/group-fares/${offer.id}`,
-        {
-          method: "PUT",
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ status }),
-        }
-      );
+      const res = await fetch(`${API}/admin/group-fares/${offer.id}`, {
+        method: "PUT",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ status }),
+      });
 
       const data: ApiResponse = await res.json();
 
@@ -320,7 +464,7 @@ export default function AdminGroupFaresPage() {
   async function deleteOffer(offer: GroupFareOffer) {
     if (
       !confirm(
-        `Delete ${offer.airline_name} ${offer.origin}-${offer.destination}?`
+        `Delete Group Fare Notice for ${offer.origin}-${offer.destination}?`
       )
     ) {
       return;
@@ -334,16 +478,13 @@ export default function AdminGroupFaresPage() {
     }
 
     try {
-      const res = await fetch(
-        `${API}/admin/group-fares/${offer.id}`,
-        {
-          method: "DELETE",
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
+      const res = await fetch(`${API}/admin/group-fares/${offer.id}`, {
+        method: "DELETE",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
       const data: ApiResponse = await res.json();
 
@@ -374,6 +515,7 @@ export default function AdminGroupFaresPage() {
       offer.airline_name.toLowerCase().includes(keyword) ||
       offer.origin.toLowerCase().includes(keyword) ||
       offer.destination.toLowerCase().includes(keyword) ||
+      (offer.notice_text || "").toLowerCase().includes(keyword) ||
       offer.status.toLowerCase().includes(keyword)
     );
   });
@@ -384,7 +526,7 @@ export default function AdminGroupFaresPage() {
         <div>
           <h2 className="fw-bold mb-1">Group Fare Management</h2>
           <p className="text-muted mb-0">
-            Manage airline offers, fares, seats and agent requests.
+            Manage notices, multiple travel dates, airline fares and seats.
           </p>
         </div>
 
@@ -418,7 +560,7 @@ export default function AdminGroupFaresPage() {
           <div className="card-body p-4">
             <div className="d-flex justify-content-between align-items-center mb-4">
               <h5 className="fw-bold mb-0">
-                {editingId ? "Edit Group Fare Offer" : "Add New Group Fare"}
+                {editingId ? "Edit Group Fare Notice" : "Create Group Fare Notice"}
               </h5>
 
               <button
@@ -434,21 +576,6 @@ export default function AdminGroupFaresPage() {
               <div className="row g-3">
                 <div className="col-md-6">
                   <label className="form-label fw-semibold">
-                    Airline Name *
-                  </label>
-                  <input
-                    className="form-control"
-                    value={form.airline_name}
-                    onChange={(e) =>
-                      updateField("airline_name", e.target.value)
-                    }
-                    required
-                    maxLength={255}
-                  />
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold">
                     Origin *
                   </label>
                   <input
@@ -463,13 +590,13 @@ export default function AdminGroupFaresPage() {
                   />
                 </div>
 
-                <div className="col-md-3">
+                <div className="col-md-6">
                   <label className="form-label fw-semibold">
                     Destination *
                   </label>
                   <input
                     className="form-control text-uppercase"
-                    placeholder="DXB"
+                    placeholder="MCT"
                     value={form.destination}
                     onChange={(e) =>
                       updateField("destination", e.target.value.toUpperCase())
@@ -479,29 +606,33 @@ export default function AdminGroupFaresPage() {
                   />
                 </div>
 
-                <div className="col-md-4">
+                <div className="col-12">
                   <label className="form-label fw-semibold">
-                    Departure Date *
+                    Group Fare Notice *
                   </label>
-                  <input
-                    type="date"
+                  <textarea
                     className="form-control"
-                    value={form.departure_date}
+                    rows={4}
+                    placeholder="Example: DAC MCT OV 09, 12 DEC&#10;DAC SLL OV 04, 10, 16 DEC"
+                    value={form.notice_text}
                     onChange={(e) =>
-                      updateField("departure_date", e.target.value)
+                      updateField("notice_text", e.target.value)
                     }
                     required
                   />
+                  <small className="text-muted">
+                    Write the notice that Agents will see on the Homepage and
+                    Agent Portal.
+                  </small>
                 </div>
 
-                <div className="col-md-4">
+                <div className="col-md-6">
                   <label className="form-label fw-semibold">
-                    Return Date
+                    Return Date (Optional)
                   </label>
                   <input
                     type="date"
                     className="form-control"
-                    min={form.departure_date || undefined}
                     value={form.return_date}
                     onChange={(e) =>
                       updateField("return_date", e.target.value)
@@ -509,90 +640,15 @@ export default function AdminGroupFaresPage() {
                   />
                 </div>
 
-                <div className="col-md-4">
+                <div className="col-md-6">
                   <label className="form-label fw-semibold">
-                    Fare *
-                  </label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    min="0"
-                    step="0.01"
-                    value={form.fare}
-                    onChange={(e) =>
-                      updateField("fare", e.target.value)
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold">
-                    Currency *
-                  </label>
-                  <select
-                    className="form-select"
-                    value={form.currency}
-                    onChange={(e) =>
-                      updateField("currency", e.target.value)
-                    }
-                    required
-                  >
-                    <option value="BDT">BDT</option>
-                    <option value="USD">USD</option>
-                    <option value="EUR">EUR</option>
-                    <option value="SAR">SAR</option>
-                    <option value="AED">AED</option>
-                  </select>
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold">
-                    Total Seats *
-                  </label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    min="0"
-                    step="1"
-                    value={form.total_seats}
-                    onChange={(e) =>
-                      updateField("total_seats", e.target.value)
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold">
-                    Available Seats *
-                  </label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    min="0"
-                    max={form.total_seats || undefined}
-                    step="1"
-                    value={form.available_seats}
-                    onChange={(e) =>
-                      updateField("available_seats", e.target.value)
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="col-md-3">
-                  <label className="form-label fw-semibold">
-                    Status
+                    Publication Status
                   </label>
                   <select
                     className="form-select"
                     value={form.status}
                     onChange={(e) =>
-                      updateField(
-                        "status",
-                        e.target.value as OfferForm["status"]
-                      )
+                      updateField("status", e.target.value as FareStatus)
                     }
                   >
                     <option value="draft">Draft</option>
@@ -601,13 +657,13 @@ export default function AdminGroupFaresPage() {
                   </select>
                 </div>
 
-                <div className="col-md-6">
+                <div className="col-12">
                   <label className="form-label fw-semibold">
                     Description
                   </label>
                   <textarea
                     className="form-control"
-                    rows={3}
+                    rows={2}
                     value={form.description}
                     onChange={(e) =>
                       updateField("description", e.target.value)
@@ -615,42 +671,326 @@ export default function AdminGroupFaresPage() {
                   />
                 </div>
 
-                <div className="col-md-6">
+                <div className="col-12">
                   <label className="form-label fw-semibold">
                     Terms & Conditions
                   </label>
                   <textarea
                     className="form-control"
-                    rows={3}
+                    rows={2}
                     value={form.terms_conditions}
                     onChange={(e) =>
                       updateField("terms_conditions", e.target.value)
                     }
                   />
                 </div>
+              </div>
 
-                <div className="col-12 d-flex gap-2 flex-wrap">
-                  <button
-                    type="submit"
-                    className="btn btn-primary px-4"
-                    disabled={saving}
-                  >
-                    {saving
-                      ? "Saving..."
-                      : editingId
-                        ? "Save Changes"
-                        : "Create Offer"}
-                  </button>
+              <hr className="my-4" />
 
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary"
-                    onClick={resetForm}
-                    disabled={saving}
-                  >
-                    Cancel
-                  </button>
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                <div>
+                  <h5 className="fw-bold mb-1">Date-wise Flight & Fare Details</h5>
+                  <small className="text-muted">
+                    Add a separate fare and flight information for each date.
+                  </small>
                 </div>
+
+                <button
+                  type="button"
+                  className="btn btn-outline-primary"
+                  onClick={addDate}
+                >
+                  + Add Another Date
+                </button>
+              </div>
+
+              {form.dates.map((date, index) => (
+                <div
+                  className="card border mb-4"
+                  key={date.id ?? `new-date-${index}`}
+                >
+                  <div className="card-header bg-light d-flex justify-content-between align-items-center">
+                    <strong>Departure Date #{index + 1}</strong>
+
+                    <div className="d-flex gap-2 align-items-center">
+                      <label className="form-check-label small">
+                        <input
+                          type="checkbox"
+                          className="form-check-input me-1"
+                          checked={date.is_active}
+                          onChange={(e) =>
+                            updateDate(index, "is_active", e.target.checked)
+                          }
+                        />
+                        Active
+                      </label>
+
+                      {!date.id && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-danger"
+                          onClick={() => removeDate(index)}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="card-body">
+                    <div className="row g-3">
+                      <div className="col-md-4">
+                        <label className="form-label fw-semibold">
+                          Departure Date *
+                        </label>
+                        <input
+                          type="date"
+                          className="form-control"
+                          value={date.departure_date}
+                          onChange={(e) =>
+                            updateDate(index, "departure_date", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-4">
+                        <label className="form-label fw-semibold">
+                          Airline Name *
+                        </label>
+                        <input
+                          className="form-control"
+                          value={date.airline_name}
+                          onChange={(e) =>
+                            updateDate(index, "airline_name", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-4">
+                        <label className="form-label fw-semibold">
+                          Flight Number *
+                        </label>
+                        <input
+                          className="form-control text-uppercase"
+                          placeholder="OV 402"
+                          value={date.flight_number}
+                          onChange={(e) =>
+                            updateDate(
+                              index,
+                              "flight_number",
+                              e.target.value.toUpperCase()
+                            )
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Fare *
+                        </label>
+                        <input
+                          type="number"
+                          className="form-control"
+                          min="0"
+                          step="0.01"
+                          value={date.fare}
+                          onChange={(e) =>
+                            updateDate(index, "fare", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Currency *
+                        </label>
+                        <select
+                          className="form-select"
+                          value={date.currency}
+                          onChange={(e) =>
+                            updateDate(index, "currency", e.target.value)
+                          }
+                        >
+                          <option value="BDT">BDT</option>
+                          <option value="USD">USD</option>
+                          <option value="EUR">EUR</option>
+                          <option value="SAR">SAR</option>
+                          <option value="AED">AED</option>
+                        </select>
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Flight Type *
+                        </label>
+                        <select
+                          className="form-select"
+                          value={date.flight_type}
+                          onChange={(e) =>
+                            updateDate(
+                              index,
+                              "flight_type",
+                              e.target.value as GroupFareDate["flight_type"]
+                            )
+                          }
+                        >
+                          <option value="Morning">Morning</option>
+                          <option value="Day">Day</option>
+                          <option value="Evening">Evening</option>
+                          <option value="Night">Night</option>
+                        </select>
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Connection Type *
+                        </label>
+                        <select
+                          className="form-select"
+                          value={date.connection_type}
+                          onChange={(e) =>
+                            updateDate(
+                              index,
+                              "connection_type",
+                              e.target.value as GroupFareDate["connection_type"]
+                            )
+                          }
+                        >
+                          <option value="Direct">Direct</option>
+                          <option value="Connecting">Connecting</option>
+                        </select>
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Transit Hours *
+                        </label>
+                        <input
+                          type="number"
+                          className="form-control"
+                          min="0"
+                          value={date.transit_hours}
+                          onChange={(e) =>
+                            updateDate(index, "transit_hours", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Transit Minutes *
+                        </label>
+                        <input
+                          type="number"
+                          className="form-control"
+                          min="0"
+                          max="59"
+                          value={date.transit_minutes}
+                          onChange={(e) =>
+                            updateDate(index, "transit_minutes", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Stops *
+                        </label>
+                        <input
+                          type="number"
+                          className="form-control"
+                          min="0"
+                          value={date.stops}
+                          onChange={(e) =>
+                            updateDate(index, "stops", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Total Seats *
+                        </label>
+                        <input
+                          type="number"
+                          className="form-control"
+                          min="0"
+                          value={date.total_seats}
+                          onChange={(e) =>
+                            updateDate(index, "total_seats", e.target.value)
+                          }
+                          required
+                        />
+                      </div>
+
+                      <div className="col-md-3">
+                        <label className="form-label fw-semibold">
+                          Available Seats *
+                        </label>
+                        <input
+                          type="number"
+                          className="form-control"
+                          min="0"
+                          max={date.total_seats}
+                          value={date.available_seats}
+                          onChange={(e) =>
+                            updateDate(
+                              index,
+                              "available_seats",
+                              e.target.value
+                            )
+                          }
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 p-2 bg-light rounded small text-muted">
+                      Transit Duration:{" "}
+                      <strong>
+                        {formatDuration(
+                          date.transit_hours,
+                          date.transit_minutes
+                        )}
+                      </strong>
+                      {" | "}
+                      {date.connection_type}
+                      {" | "}
+                      {date.stops} Stop(s)
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              <div className="d-flex gap-2 flex-wrap">
+                <button
+                  type="submit"
+                  className="btn btn-primary px-4"
+                  disabled={saving}
+                >
+                  {saving
+                    ? "Saving..."
+                    : editingId
+                      ? "Save Changes"
+                      : "Create Group Fare Notice"}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  onClick={resetForm}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
               </div>
             </form>
           </div>
@@ -660,13 +1000,13 @@ export default function AdminGroupFaresPage() {
       <div className="card shadow-sm border-0">
         <div className="card-body p-4">
           <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
-            <h5 className="fw-bold mb-0">Group Fare Offers</h5>
+            <h5 className="fw-bold mb-0">Group Fare Notices</h5>
 
             <div className="d-flex gap-2">
               <input
                 type="search"
                 className="form-control"
-                placeholder="Search airline or sector..."
+                placeholder="Search airline, sector or notice..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -684,10 +1024,7 @@ export default function AdminGroupFaresPage() {
 
           {loading ? (
             <div className="text-center py-5">
-              <div
-                className="spinner-border text-primary"
-                role="status"
-              />
+              <div className="spinner-border text-primary" role="status" />
               <p className="text-muted mt-2 mb-0">
                 Loading Group Fare offers...
               </p>
@@ -695,7 +1032,7 @@ export default function AdminGroupFaresPage() {
           ) : filteredOffers.length === 0 ? (
             <div className="alert alert-info mb-0">
               {offers.length === 0
-                ? "No Group Fare offers found. Click Add New Group Fare to create your first offer."
+                ? "No Group Fare offers found. Click Add New Group Fare to create your first notice."
                 : "No offers match your search."}
             </div>
           ) : (
@@ -703,10 +1040,9 @@ export default function AdminGroupFaresPage() {
               <table className="table table-hover align-middle">
                 <thead className="table-light">
                   <tr>
-                    <th>Airline / Sector</th>
-                    <th>Travel Date</th>
-                    <th>Fare</th>
-                    <th>Seats</th>
+                    <th>Notice / Sector</th>
+                    <th>Departure Dates</th>
+                    <th>Fare Information</th>
                     <th>Status</th>
                     <th className="text-end">Actions</th>
                   </tr>
@@ -717,28 +1053,59 @@ export default function AdminGroupFaresPage() {
                     <tr key={offer.id}>
                       <td>
                         <div className="fw-semibold">
-                          {offer.airline_name}
+                          {offer.origin} → {offer.destination}
                         </div>
                         <small className="text-muted">
-                          {offer.origin} → {offer.destination}
+                          {offer.notice_text || offer.description || offer.airline_name}
                         </small>
                       </td>
 
                       <td>
-                        <div>{dateValue(offer.departure_date)}</div>
-                        {offer.return_date && (
-                          <small className="text-muted">
-                            Return: {dateValue(offer.return_date)}
-                          </small>
+                        {offer.dates && offer.dates.length > 0 ? (
+                          <div>
+                            {offer.dates.map((date, index) => (
+                              <div
+                                key={date.id ?? index}
+                                className="small mb-1"
+                              >
+                                {dateValue(date.departure_date)}
+                                {!date.is_active && (
+                                  <span className="text-danger ms-1">
+                                    (Inactive)
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          dateValue(offer.departure_date)
                         )}
                       </td>
 
-                      <td className="fw-semibold">
-                        {Number(offer.fare).toLocaleString()} {offer.currency}
-                      </td>
-
                       <td>
-                        {offer.available_seats} / {offer.total_seats}
+                        {offer.dates && offer.dates.length > 0 ? (
+                          <div>
+                            {offer.dates.map((date, index) => (
+                              <div
+                                key={date.id ?? index}
+                                className="small mb-1"
+                              >
+                                {Number(date.fare).toLocaleString()}{" "}
+                                {date.currency}
+                                <span className="text-muted">
+                                  {" "}({date.available_seats}/{date.total_seats})
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <>
+                            {Number(offer.fare).toLocaleString()} {offer.currency}
+                            <div className="small text-muted">
+                              {offer.available_seats}/{offer.total_seats} seats
+                            </div>
+                          </>
+                        )}
                       </td>
 
                       <td>
