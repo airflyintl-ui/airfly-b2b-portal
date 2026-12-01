@@ -1,8 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import API from "../../../services/api";
+
+type GroupFareDate = {
+  id: number;
+  departure_date: string;
+  airline_name: string;
+  flight_number: string;
+  fare: number | string;
+  currency: string;
+  flight_type: string;
+  transit_hours: number;
+  transit_minutes: number;
+  connection_type: string;
+  stops: number;
+  total_seats: number;
+  available_seats: number;
+  is_active: boolean;
+};
 
 type GroupFareOffer = {
   id: number;
@@ -15,13 +32,16 @@ type GroupFareOffer = {
   currency: string;
   total_seats: number;
   available_seats: number;
+  notice_text?: string | null;
   description?: string | null;
   terms_conditions?: string | null;
+  dates?: GroupFareDate[];
 };
 
 type GroupFareRequest = {
   id: number;
   group_fare_offer_id: number;
+  group_fare_offer_date_id?: number | null;
   passenger_count: number;
   contact_person: string;
   contact_number: string;
@@ -29,11 +49,26 @@ type GroupFareRequest = {
   status: string;
   admin_note?: string | null;
   created_at?: string;
+
+  departure_date_snapshot?: string | null;
+  airline_name_snapshot?: string | null;
+  flight_number_snapshot?: string | null;
+  fare_snapshot?: number | string | null;
+  currency_snapshot?: string | null;
+  flight_type_snapshot?: string | null;
+  transit_hours_snapshot?: number | null;
+  transit_minutes_snapshot?: number | null;
+  connection_type_snapshot?: string | null;
+  stops_snapshot?: number | null;
+
   offer?: GroupFareOffer;
+  offer_date?: GroupFareDate | null;
+  offerDate?: GroupFareDate | null;
 };
 
-type FormData = {
+type RequestFormState = {
   offer_id: string;
+  offer_date_id: string;
   passenger_count: string;
   contact_person: string;
   contact_number: string;
@@ -49,10 +84,11 @@ export default function AgentGroupFarePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [document, setDocument] = useState<File | null>(null);
+  const [uploadedDocument, setUploadedDocument] = useState<File | null>(null);
 
-  const [form, setForm] = useState<FormData>({
+  const [form, setForm] = useState<RequestFormState>({
     offer_id: "",
+    offer_date_id: "",
     passenger_count: "1",
     contact_person: "",
     contact_number: "",
@@ -110,10 +146,7 @@ export default function AgentGroupFarePage() {
         );
       }
 
-      setOffers(
-        Array.isArray(offerData.offers) ? offerData.offers : []
-      );
-
+      setOffers(Array.isArray(offerData.offers) ? offerData.offers : []);
       setRequests(
         Array.isArray(requestData.requests) ? requestData.requests : []
       );
@@ -128,131 +161,29 @@ export default function AgentGroupFarePage() {
     }
   }, [router]);
 
-  // Build fix: defer loading outside the effect body.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadData();
     }, 0);
 
-    return () => {
-      window.clearTimeout(timer);
-    };
+    return () => window.clearTimeout(timer);
   }, [loadData]);
 
   const selectedOffer = offers.find(
     (offer) => String(offer.id) === form.offer_id
   );
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const selectedDate = selectedOffer?.dates?.find(
+    (date) => String(date.id) === form.offer_date_id
+  );
 
-    setError("");
-    setMessage("");
+  const hasDateOptions = Boolean(
+    selectedOffer?.dates && selectedOffer.dates.length > 0
+  );
 
-    if (!form.offer_id) {
-      setError("Please select a Group Fare offer.");
-      return;
-    }
-
-    if (!form.contact_person.trim() || !form.contact_number.trim()) {
-      setError("Contact person and contact number are required.");
-      return;
-    }
-
-    const passengerCount = Number(form.passenger_count);
-
-    if (!Number.isInteger(passengerCount) || passengerCount < 1) {
-      setError("Please enter a valid passenger count.");
-      return;
-    }
-
-    if (
-      selectedOffer &&
-      passengerCount > selectedOffer.available_seats
-    ) {
-      setError(
-        `Only ${selectedOffer.available_seats} seats are currently available.`
-      );
-      return;
-    }
-
-    try {
-      setSaving(true);
-
-      const token = localStorage.getItem("token");
-
-      if (!token) {
-        router.push("/login");
-        return;
-      }
-
-      const body = new FormData();
-      body.append("group_fare_offer_id", form.offer_id);
-      body.append("passenger_count", String(passengerCount));
-      body.append("contact_person", form.contact_person.trim());
-      body.append("contact_number", form.contact_number.trim());
-
-      if (form.contact_email.trim()) {
-        body.append("contact_email", form.contact_email.trim());
-      }
-
-      if (document) {
-        body.append("document", document);
-      }
-
-      const response = await fetch(`${API}/group-fare-requests`, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body,
-      });
-
-      const data = await response.json();
-
-      if (response.status === 401 || response.status === 403) {
-        localStorage.removeItem("token");
-        router.push("/login");
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error(
-          data.message ||
-            (data.errors
-              ? Object.values(data.errors).flat().join(" ")
-              : "Request submission failed.")
-        );
-      }
-
-      setMessage(data.message || "Group Fare Request submitted successfully.");
-
-      setForm({
-        offer_id: "",
-        passenger_count: "1",
-        contact_person: "",
-        contact_number: "",
-        contact_email: "",
-      });
-
-      setDocument(null);
-
-      const fileInput = window.document.getElementById(
-        "groupFareDocument"
-      ) as HTMLInputElement | null;
-
-      if (fileInput) fileInput.value = "";
-
-      await loadData();
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : "Request submission failed."
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
+  const availableSeats = selectedDate
+    ? selectedDate.available_seats
+    : selectedOffer?.available_seats ?? 0;
 
   const formatDate = (date?: string | null) => {
     if (!date) return "-";
@@ -276,6 +207,13 @@ export default function AgentGroupFarePage() {
       : `${fare} ${currency}`;
   };
 
+  const formatDuration = (hours?: number | null, minutes?: number | null) => {
+    const totalHours = Number(hours || 0);
+    const totalMinutes = Number(minutes || 0);
+
+    return `${totalHours}h ${totalMinutes}m`;
+  };
+
   const statusClass = (status: string) => {
     switch (status.toLowerCase()) {
       case "approved":
@@ -287,13 +225,155 @@ export default function AgentGroupFarePage() {
     }
   };
 
+  const handleOfferChange = (offerId: string) => {
+    setForm((previous) => ({
+      ...previous,
+      offer_id: offerId,
+      offer_date_id: "",
+      passenger_count: "1",
+    }));
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    setError("");
+    setMessage("");
+
+    if (!form.offer_id || !selectedOffer) {
+      setError("Please select a Group Fare offer.");
+      return;
+    }
+
+    if (hasDateOptions && !form.offer_date_id) {
+      setError("Please select your preferred departure date.");
+      return;
+    }
+
+    if (hasDateOptions && !selectedDate) {
+      setError("Selected departure date is invalid. Please select again.");
+      return;
+    }
+
+    if (!form.contact_person.trim() || !form.contact_number.trim()) {
+      setError("Contact person and contact number are required.");
+      return;
+    }
+
+    const passengerCount = Number(form.passenger_count);
+
+    if (!Number.isInteger(passengerCount) || passengerCount < 1) {
+      setError("Please enter a valid passenger count.");
+      return;
+    }
+
+    if (passengerCount > availableSeats) {
+      setError(`Only ${availableSeats} seats are currently available.`);
+      return;
+    }
+
+    if (uploadedDocument && uploadedDocument.size > 5 * 1024 * 1024) {
+      setError("Document size must not exceed 5 MB.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+
+      const token = localStorage.getItem("token");
+
+      if (!token) {
+        router.push("/login");
+        return;
+      }
+
+      const body = new FormData();
+
+      body.append("group_fare_offer_id", form.offer_id);
+
+      if (form.offer_date_id) {
+        body.append("group_fare_offer_date_id", form.offer_date_id);
+      }
+
+      body.append("passenger_count", String(passengerCount));
+      body.append("contact_person", form.contact_person.trim());
+      body.append("contact_number", form.contact_number.trim());
+
+      if (form.contact_email.trim()) {
+        body.append("contact_email", form.contact_email.trim());
+      }
+
+      if (uploadedDocument) {
+        body.append("document", uploadedDocument);
+      }
+
+      const response = await fetch(`${API}/group-fare-requests`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body,
+      });
+
+      const data = await response.json();
+
+      if (response.status === 401 || response.status === 403) {
+        localStorage.removeItem("token");
+        router.push("/login");
+        return;
+      }
+
+      if (!response.ok) {
+        const validationErrors = data.errors
+          ? Object.values(data.errors).flat().join(" ")
+          : "";
+
+        throw new Error(
+          data.message || validationErrors || "Request submission failed."
+        );
+      }
+
+      setMessage(
+        data.message || "Group Fare Request submitted successfully."
+      );
+
+      setForm({
+        offer_id: "",
+        offer_date_id: "",
+        passenger_count: "1",
+        contact_person: "",
+        contact_number: "",
+        contact_email: "",
+      });
+
+      setUploadedDocument(null);
+
+      const fileInput = window.document.getElementById(
+        "groupFareDocument"
+      ) as HTMLInputElement | null;
+
+      if (fileInput) {
+        fileInput.value = "";
+      }
+
+      await loadData();
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : "Request submission failed."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <main className="container py-5">
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
         <div>
           <h2 className="fw-bold mb-1">Group Fare Management</h2>
           <p className="text-muted mb-0">
-            View airline group fares and submit your booking requests.
+            View available group fares and submit your booking requests.
           </p>
         </div>
 
@@ -322,7 +402,9 @@ export default function AgentGroupFarePage() {
       {loading ? (
         <div className="text-center py-5">
           <div className="spinner-border text-primary" role="status" />
-          <p className="text-muted mt-3">Loading Group Fare information...</p>
+          <p className="text-muted mt-3">
+            Loading Group Fare information...
+          </p>
         </div>
       ) : (
         <>
@@ -339,10 +421,7 @@ export default function AgentGroupFarePage() {
             ) : (
               <div className="row g-3">
                 {offers.map((offer) => (
-                  <div
-                    className="col-12 col-md-6 col-lg-4"
-                    key={offer.id}
-                  >
+                  <div className="col-12 col-md-6 col-lg-4" key={offer.id}>
                     <div className="card h-100 shadow-sm border-0">
                       <div className="card-body p-4">
                         <span className="badge bg-primary mb-3">
@@ -350,66 +429,136 @@ export default function AgentGroupFarePage() {
                         </span>
 
                         <h5 className="fw-bold">
-                          {offer.airline_name}
+                          {offer.origin} - {offer.destination}
                         </h5>
 
-                        <div className="d-flex justify-content-between align-items-center my-3">
-                          <div>
-                            <h3 className="fw-bold mb-0">
-                              {offer.origin}
-                            </h3>
-                            <small className="text-muted">Origin</small>
+                        {offer.notice_text && (
+                          <div className="bg-light rounded-3 p-3 my-3">
+                            <div className="small fw-semibold mb-1">
+                              Group Fare Notice
+                            </div>
+                            <p className="mb-0" style={{ whiteSpace: "pre-wrap" }}>
+                              {offer.notice_text}
+                            </p>
                           </div>
-
-                          <span className="text-primary fs-4">✈</span>
-
-                          <div className="text-end">
-                            <h3 className="fw-bold mb-0">
-                              {offer.destination}
-                            </h3>
-                            <small className="text-muted">
-                              Destination
-                            </small>
-                          </div>
-                        </div>
-
-                        <hr />
-
-                        <p className="mb-2">
-                          <small className="text-muted">Departure:</small>{" "}
-                          <strong>
-                            {formatDate(offer.departure_date)}
-                          </strong>
-                        </p>
-
-                        {offer.return_date && (
-                          <p className="mb-2">
-                            <small className="text-muted">Return:</small>{" "}
-                            <strong>
-                              {formatDate(offer.return_date)}
-                            </strong>
-                          </p>
                         )}
 
-                        <p className="mb-3">
-                          <small className="text-muted">Seats:</small>{" "}
-                          <strong>
-                            {offer.available_seats} / {offer.total_seats}
-                          </strong>
-                        </p>
+                        {!offer.dates?.length && (
+                          <>
+                            <hr />
+                            <h6 className="fw-bold">
+                              {offer.airline_name}
+                            </h6>
+                            <p className="mb-2">
+                              Departure: {formatDate(offer.departure_date)}
+                            </p>
+                            {offer.return_date && (
+                              <p className="mb-2">
+                                Return: {formatDate(offer.return_date)}
+                              </p>
+                            )}
+                            <p className="mb-2">
+                              Seats: {offer.available_seats} / {offer.total_seats}
+                            </p>
+                            <h5 className="fw-bold text-primary">
+                              {formatFare(offer.fare, offer.currency)}
+                            </h5>
+                          </>
+                        )}
 
-                        <div className="bg-light rounded-3 p-3">
-                          <small className="text-muted">Group Fare</small>
-                          <h4 className="fw-bold text-primary mb-0">
-                            {formatFare(offer.fare, offer.currency)}
-                          </h4>
-                        </div>
+                        {offer.dates && offer.dates.length > 0 && (
+                          <div className="mt-3">
+                            <h6 className="fw-bold mb-3">
+                              Available Departure Dates
+                            </h6>
+
+                            {offer.dates.map((date) => (
+                              <div
+                                key={date.id}
+                                className="border rounded-3 p-3 mb-3"
+                              >
+                                <div className="d-flex justify-content-between align-items-start gap-2">
+                                  <strong>
+                                    {formatDate(date.departure_date)}
+                                  </strong>
+                                  <span className="badge bg-success">
+                                    {date.available_seats} Seats
+                                  </span>
+                                </div>
+
+                                <div className="mt-2">
+                                  <div>
+                                    <strong>{date.airline_name}</strong>
+                                  </div>
+                                  <div className="small text-muted">
+                                    Flight: {date.flight_number}
+                                  </div>
+                                  <div className="small text-muted">
+                                    {date.flight_type} Flight
+                                  </div>
+                                  <div className="small text-muted">
+                                    {date.connection_type}
+                                    {date.connection_type.toLowerCase() ===
+                                    "connecting"
+                                      ? ` · ${date.stops} stop(s)`
+                                      : ""}
+                                  </div>
+                                  <div className="small text-muted">
+                                    Transit:{" "}
+                                    {formatDuration(
+                                      date.transit_hours,
+                                      date.transit_minutes
+                                    )}
+                                  </div>
+                                  <div className="small text-muted">
+                                    Seats: {date.available_seats} /{" "}
+                                    {date.total_seats}
+                                  </div>
+                                </div>
+
+                                <h5 className="fw-bold text-primary mt-2 mb-0">
+                                  {formatFare(date.fare, date.currency)}
+                                </h5>
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
                         {offer.description && (
                           <p className="small text-muted mt-3 mb-0">
                             {offer.description}
                           </p>
                         )}
+
+                        {offer.terms_conditions && (
+                          <details className="small mt-3">
+                            <summary className="fw-semibold">
+                              Terms & Conditions
+                            </summary>
+                            <p className="text-muted mt-2 mb-0">
+                              {offer.terms_conditions}
+                            </p>
+                          </details>
+                        )}
+
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary w-100 mt-3"
+                          onClick={() => {
+                            handleOfferChange(String(offer.id));
+                            window.scrollTo({
+                              top: 0,
+                              behavior: "smooth",
+                            });
+                            window.setTimeout(() => {
+                              window.document
+                                .getElementById("groupFareRequestForm")
+                                ?.scrollIntoView({ behavior: "smooth" });
+                            }, 100);
+                          }}
+                        >
+                          Select This Offer
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -418,9 +567,14 @@ export default function AgentGroupFarePage() {
             )}
           </section>
 
-          <section className="card shadow-sm border-0 mb-5">
+          <section
+            id="groupFareRequestForm"
+            className="card shadow-sm border-0 mb-5"
+          >
             <div className="card-body p-4">
-              <h4 className="fw-bold mb-3">Submit Group Fare Request</h4>
+              <h4 className="fw-bold mb-3">
+                Submit Group Fare Request
+              </h4>
 
               <form onSubmit={handleSubmit}>
                 <div className="mb-3">
@@ -432,26 +586,112 @@ export default function AgentGroupFarePage() {
                     className="form-select"
                     value={form.offer_id}
                     onChange={(event) =>
-                      setForm({
-                        ...form,
-                        offer_id: event.target.value,
-                      })
+                      handleOfferChange(event.target.value)
                     }
                     required
                   >
                     <option value="">Choose an offer</option>
                     {offers.map((offer) => (
                       <option key={offer.id} value={offer.id}>
-                        {offer.airline_name} | {offer.origin} -{" "}
-                        {offer.destination} |{" "}
-                        {formatFare(offer.fare, offer.currency)} |{" "}
-                        {offer.available_seats} seats
+                        {offer.origin} - {offer.destination}
+                        {offer.notice_text
+                          ? ` | ${offer.notice_text.slice(0, 45)}`
+                          : ` | ${offer.airline_name}`}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                {selectedOffer && (
+                {selectedOffer && hasDateOptions && (
+                  <div className="mb-3">
+                    <label className="form-label fw-semibold">
+                      Select Departure Date *
+                    </label>
+
+                    <select
+                      className="form-select"
+                      value={form.offer_date_id}
+                      onChange={(event) =>
+                        setForm((previous) => ({
+                          ...previous,
+                          offer_date_id: event.target.value,
+                          passenger_count: "1",
+                        }))
+                      }
+                      required
+                    >
+                      <option value="">Choose departure date</option>
+                      {selectedOffer.dates?.map((date) => (
+                        <option key={date.id} value={date.id}>
+                          {formatDate(date.departure_date)} |{" "}
+                          {date.airline_name} | {date.flight_number} |{" "}
+                          {formatFare(date.fare, date.currency)} |{" "}
+                          {date.available_seats} seats
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {selectedOffer && !hasDateOptions && (
+                  <div className="alert alert-warning">
+                    This is an older Group Fare offer without date-wise
+                    entries. Its original departure date and fare will apply.
+                  </div>
+                )}
+
+                {selectedOffer && selectedDate && (
+                  <div className="alert alert-info">
+                    <h6 className="fw-bold mb-2">
+                      Selected Flight Details
+                    </h6>
+                    <div>
+                      <strong>Sector:</strong> {selectedOffer.origin} -{" "}
+                      {selectedOffer.destination}
+                    </div>
+                    <div>
+                      <strong>Departure:</strong>{" "}
+                      {formatDate(selectedDate.departure_date)}
+                    </div>
+                    <div>
+                      <strong>Airline:</strong> {selectedDate.airline_name}
+                    </div>
+                    <div>
+                      <strong>Flight Number:</strong>{" "}
+                      {selectedDate.flight_number}
+                    </div>
+                    <div>
+                      <strong>Flight Type:</strong>{" "}
+                      {selectedDate.flight_type}
+                    </div>
+                    <div>
+                      <strong>Connection:</strong>{" "}
+                      {selectedDate.connection_type}
+                      {selectedDate.connection_type.toLowerCase() ===
+                      "connecting"
+                        ? ` (${selectedDate.stops} stop(s))`
+                        : ""}
+                    </div>
+                    <div>
+                      <strong>Transit Duration:</strong>{" "}
+                      {formatDuration(
+                        selectedDate.transit_hours,
+                        selectedDate.transit_minutes
+                      )}
+                    </div>
+                    <div>
+                      <strong>Fare:</strong>{" "}
+                      {formatFare(selectedDate.fare, selectedDate.currency)}
+                    </div>
+                    <div>
+                      <strong>Available Seats:</strong>{" "}
+                      {selectedDate.available_seats} /{" "}
+                      {selectedDate.total_seats}
+                    </div>
+                  </div>
+                )}
+
+                {selectedOffer && !hasDateOptions && (
                   <div className="alert alert-info">
                     <strong>
                       {selectedOffer.airline_name}: {selectedOffer.origin} -{" "}
@@ -460,10 +700,8 @@ export default function AgentGroupFarePage() {
                     <br />
                     Departure: {formatDate(selectedOffer.departure_date)}
                     <br />
-                    Fare: {formatFare(
-                      selectedOffer.fare,
-                      selectedOffer.currency
-                    )}
+                    Fare:{" "}
+                    {formatFare(selectedOffer.fare, selectedOffer.currency)}
                     <br />
                     Available seats: {selectedOffer.available_seats}
                   </div>
@@ -478,13 +716,13 @@ export default function AgentGroupFarePage() {
                       type="number"
                       className="form-control"
                       min="1"
-                      max={selectedOffer?.available_seats || undefined}
+                      max={availableSeats || undefined}
                       value={form.passenger_count}
                       onChange={(event) =>
-                        setForm({
-                          ...form,
+                        setForm((previous) => ({
+                          ...previous,
                           passenger_count: event.target.value,
-                        })
+                        }))
                       }
                       required
                     />
@@ -499,10 +737,10 @@ export default function AgentGroupFarePage() {
                       className="form-control"
                       value={form.contact_person}
                       onChange={(event) =>
-                        setForm({
-                          ...form,
+                        setForm((previous) => ({
+                          ...previous,
                           contact_person: event.target.value,
-                        })
+                        }))
                       }
                       required
                     />
@@ -517,10 +755,10 @@ export default function AgentGroupFarePage() {
                       className="form-control"
                       value={form.contact_number}
                       onChange={(event) =>
-                        setForm({
-                          ...form,
+                        setForm((previous) => ({
+                          ...previous,
                           contact_number: event.target.value,
-                        })
+                        }))
                       }
                       required
                     />
@@ -535,10 +773,10 @@ export default function AgentGroupFarePage() {
                       className="form-control"
                       value={form.contact_email}
                       onChange={(event) =>
-                        setForm({
-                          ...form,
+                        setForm((previous) => ({
+                          ...previous,
                           contact_email: event.target.value,
-                        })
+                        }))
                       }
                     />
                   </div>
@@ -553,7 +791,7 @@ export default function AgentGroupFarePage() {
                       className="form-control"
                       accept=".pdf,.jpg,.jpeg,.png"
                       onChange={(event) =>
-                        setDocument(event.target.files?.[0] || null)
+                        setUploadedDocument(event.target.files?.[0] || null)
                       }
                     />
                     <small className="text-muted">
@@ -565,7 +803,11 @@ export default function AgentGroupFarePage() {
                 <button
                   type="submit"
                   className="btn btn-primary mt-4"
-                  disabled={saving || offers.length === 0}
+                  disabled={
+                    saving ||
+                    offers.length === 0 ||
+                    (Boolean(selectedOffer?.dates?.length) && !selectedDate)
+                  }
                 >
                   {saving ? "Submitting..." : "Submit Request"}
                 </button>
@@ -589,6 +831,9 @@ export default function AgentGroupFarePage() {
                     <tr>
                       <th>Request ID</th>
                       <th>Airline / Sector</th>
+                      <th>Departure</th>
+                      <th>Flight</th>
+                      <th>Fare</th>
                       <th>Passengers</th>
                       <th>Request Date</th>
                       <th>Status</th>
@@ -597,29 +842,68 @@ export default function AgentGroupFarePage() {
                   </thead>
 
                   <tbody>
-                    {requests.map((request) => (
-                      <tr key={request.id}>
-                        <td>#{request.id}</td>
-                        <td>
-                          {request.offer?.airline_name || "Group Fare"}
-                          <br />
-                          <small className="text-muted">
-                            {request.offer?.origin || ""} -{" "}
-                            {request.offer?.destination || ""}
-                          </small>
-                        </td>
-                        <td>{request.passenger_count}</td>
-                        <td>{formatDate(request.created_at)}</td>
-                        <td>
-                          <span
-                            className={`badge ${statusClass(request.status)}`}
-                          >
-                            {request.status.toUpperCase()}
-                          </span>
-                        </td>
-                        <td>{request.admin_note || "-"}</td>
-                      </tr>
-                    ))}
+                    {requests.map((request) => {
+                      const departure =
+                        request.departure_date_snapshot ||
+                        request.offerDate?.departure_date ||
+                        request.offer_date?.departure_date ||
+                        request.offer?.departure_date;
+
+                      const airline =
+                        request.airline_name_snapshot ||
+                        request.offerDate?.airline_name ||
+                        request.offer_date?.airline_name ||
+                        request.offer?.airline_name;
+
+                      const flightNumber =
+                        request.flight_number_snapshot ||
+                        request.offerDate?.flight_number ||
+                        request.offer_date?.flight_number;
+
+                      const fare =
+                        request.fare_snapshot ??
+                        request.offerDate?.fare ??
+                        request.offer_date?.fare ??
+                        request.offer?.fare;
+
+                      const currency =
+                        request.currency_snapshot ||
+                        request.offerDate?.currency ||
+                        request.offer_date?.currency ||
+                        request.offer?.currency ||
+                        "BDT";
+
+                      return (
+                        <tr key={request.id}>
+                          <td>#{request.id}</td>
+                          <td>
+                            {airline || "Group Fare"}
+                            <br />
+                            <small className="text-muted">
+                              {request.offer?.origin || ""} -{" "}
+                              {request.offer?.destination || ""}
+                            </small>
+                          </td>
+                          <td>{formatDate(departure)}</td>
+                          <td>{flightNumber || "-"}</td>
+                          <td>
+                            {fare !== null && fare !== undefined
+                              ? formatFare(fare, currency)
+                              : "-"}
+                          </td>
+                          <td>{request.passenger_count}</td>
+                          <td>{formatDate(request.created_at)}</td>
+                          <td>
+                            <span
+                              className={`badge ${statusClass(request.status)}`}
+                            >
+                              {request.status.toUpperCase()}
+                            </span>
+                          </td>
+                          <td>{request.admin_note || "-"}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
