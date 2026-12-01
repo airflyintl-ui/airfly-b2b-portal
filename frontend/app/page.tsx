@@ -1,6 +1,7 @@
 import Navbar from "@/components/Navbar";
 import Hero from "@/components/Hero";
 import TravelSlider from "@/components/TravelSlider";
+import GroupFareNotice from "@/components/GroupFareNotice";
 import FlightSearch from "@/components/FlightSearch";
 import Services from "@/components/Services";
 import WhyChoose from "@/components/WhyChoose";
@@ -15,6 +16,8 @@ export default function Home() {
       <TravelSlider />
 
       <Hero />
+
+      <GroupFareNotice />
 
       <div
         id="flight-search"
