@@ -20,8 +20,24 @@ type GroupFareOffer = {
 type GroupFareRequest = {
   id: number;
   group_fare_offer_id: number;
+  group_fare_offer_date_id?: number | null;
   agent_id: number;
   passenger_count: number;
+
+  // Request-time snapshot fields
+  departure_date?: string | null;
+  airline_name?: string | null;
+  flight_number?: string | null;
+  fare?: number | string | null;
+  currency?: string | null;
+  flight_type?: string | null;
+  transit_hours?: number | null;
+  transit_minutes?: number | null;
+  connection_type?: string | null;
+  stops?: number | null;
+  total_seats?: number | null;
+  available_seats?: number | null;
+
   contact_person: string;
   contact_number: string;
   contact_email?: string | null;
@@ -56,6 +72,9 @@ export default function AdminGroupFareRequestsPage() {
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
+  const [documentLoading, setDocumentLoading] = useState<
+    "preview" | "download" | null
+  >(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -128,7 +147,7 @@ export default function AdminGroupFareRequestsPage() {
     });
   };
 
-  const formatFare = (fare?: number | string, currency?: string) => {
+  const formatFare = (fare?: number | string | null, currency?: string) => {
     if (fare === undefined || fare === null) return "-";
 
     const amount = Number(fare);
@@ -146,6 +165,105 @@ export default function AdminGroupFareRequestsPage() {
         return "bg-danger";
       default:
         return "bg-warning text-dark";
+    }
+  };
+
+  // Use the saved request snapshot first.
+  // Fall back to the related offer for older requests.
+  const getRequestAirline = (request: GroupFareRequest) =>
+    request.airline_name || request.offer?.airline_name || "Group Fare";
+
+  const getRequestDate = (request: GroupFareRequest) =>
+    request.departure_date || request.offer?.departure_date || null;
+
+  const getRequestFare = (request: GroupFareRequest) =>
+    formatFare(
+      request.fare ?? request.offer?.fare,
+      request.currency || request.offer?.currency
+    );
+
+  const getRequestRoute = (request: GroupFareRequest) =>
+    `${request.offer?.origin || "-"} → ${request.offer?.destination || "-"}`;
+
+  const handleDocument = async (action: "preview" | "download") => {
+    if (!selected?.document_path) return;
+
+    const previewWindow =
+      action === "preview" ? window.open("about:blank", "_blank") : null;
+
+    try {
+      setDocumentLoading(action);
+      setError("");
+
+      const token = localStorage.getItem("admin_token");
+
+      if (!token) {
+        previewWindow?.close();
+        router.push("/admin/login");
+        return;
+      }
+
+      const endpoint =
+        action === "preview" ? "preview" : "download";
+
+      const response = await fetch(
+        `${API}/admin/group-fare-requests/${selected.id}/document/${endpoint}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "*/*",
+          },
+          cache: "no-store",
+        }
+      );
+
+      if (response.status === 401 || response.status === 403) {
+        previewWindow?.close();
+        localStorage.removeItem("admin_token");
+        router.push("/admin/login");
+        return;
+      }
+
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as
+          | ApiResponse
+          | null;
+
+        throw new Error(
+          data?.message || "Unable to access the uploaded document."
+        );
+      }
+
+      const blob = await response.blob();
+      const fileUrl = URL.createObjectURL(blob);
+
+      if (action === "preview") {
+        if (previewWindow) {
+          previewWindow.location.href = fileUrl;
+        } else {
+          window.open(fileUrl, "_blank");
+        }
+      } else {
+        const link = document.createElement("a");
+        link.href = fileUrl;
+        link.download = `group-fare-request-${selected.id}-document`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+
+      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
+    } catch (err: unknown) {
+      previewWindow?.close();
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to access the uploaded document."
+      );
+    } finally {
+      setDocumentLoading(null);
     }
   };
 
@@ -389,23 +507,15 @@ export default function AdminGroupFareRequestsPage() {
                       </td>
 
                       <td>
-                        <strong>
-                          {request.offer?.airline_name || "Group Fare"}
-                        </strong>
+                        <strong>{getRequestAirline(request)}</strong>
                         <small className="d-block text-muted">
-                          {request.offer?.origin || "-"} -{" "}
-                          {request.offer?.destination || "-"}
+                          {getRequestRoute(request)}
                         </small>
                       </td>
 
                       <td>{request.passenger_count}</td>
 
-                      <td>
-                        {formatFare(
-                          request.offer?.fare,
-                          request.offer?.currency
-                        )}
-                      </td>
+                      <td>{getRequestFare(request)}</td>
 
                       <td>{formatDate(request.created_at)}</td>
 
@@ -448,7 +558,7 @@ export default function AdminGroupFareRequestsPage() {
           aria-labelledby="requestDetailsTitle"
           style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
         >
-          <div className="modal-dialog modal-lg modal-dialog-centered">
+          <div className="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div className="modal-content">
               <div className="modal-header">
                 <h5
@@ -467,7 +577,11 @@ export default function AdminGroupFareRequestsPage() {
               </div>
 
               <div className="modal-body">
-                <div className="row g-3">
+                <h6 className="fw-bold border-bottom pb-2 mb-3">
+                  Agent Information
+                </h6>
+
+                <div className="row g-3 mb-4">
                   <div className="col-md-6">
                     <small className="text-muted">Agent / Agency</small>
                     <p className="fw-semibold mb-0">
@@ -481,52 +595,6 @@ export default function AdminGroupFareRequestsPage() {
                     <small className="text-muted">Agent Email</small>
                     <p className="fw-semibold mb-0">
                       {selected.agent?.email || "-"}
-                    </p>
-                  </div>
-
-                  <div className="col-md-6">
-                    <small className="text-muted">Airline</small>
-                    <p className="fw-semibold mb-0">
-                      {selected.offer?.airline_name || "Group Fare"}
-                    </p>
-                  </div>
-
-                  <div className="col-md-6">
-                    <small className="text-muted">Route</small>
-                    <p className="fw-semibold mb-0">
-                      {selected.offer?.origin || "-"} →{" "}
-                      {selected.offer?.destination || "-"}
-                    </p>
-                  </div>
-
-                  <div className="col-md-6">
-                    <small className="text-muted">Departure Date</small>
-                    <p className="fw-semibold mb-0">
-                      {formatDate(selected.offer?.departure_date)}
-                    </p>
-                  </div>
-
-                  <div className="col-md-6">
-                    <small className="text-muted">Group Fare</small>
-                    <p className="fw-semibold mb-0">
-                      {formatFare(
-                        selected.offer?.fare,
-                        selected.offer?.currency
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="col-md-6">
-                    <small className="text-muted">Passenger Count</small>
-                    <p className="fw-semibold mb-0">
-                      {selected.passenger_count}
-                    </p>
-                  </div>
-
-                  <div className="col-md-6">
-                    <small className="text-muted">Request Date</small>
-                    <p className="fw-semibold mb-0">
-                      {formatDate(selected.created_at)}
                     </p>
                   </div>
 
@@ -550,34 +618,180 @@ export default function AdminGroupFareRequestsPage() {
                       {selected.contact_email || "-"}
                     </p>
                   </div>
+                </div>
 
-                  <div className="col-12">
-                    <small className="text-muted">Current Status</small>
-                    <p>
-                      <span
-                        className={`badge ${statusClass(selected.status)}`}
-                      >
-                        {selected.status.toUpperCase()}
-                      </span>
+                <h6 className="fw-bold border-bottom pb-2 mb-3">
+                  Requested Flight Details
+                </h6>
+
+                <div className="row g-3 mb-4">
+                  <div className="col-md-6">
+                    <small className="text-muted">Airline</small>
+                    <p className="fw-semibold mb-0">
+                      {getRequestAirline(selected)}
                     </p>
                   </div>
 
-                  <div className="col-12">
-                    <label className="form-label fw-semibold">
-                      Admin Note
-                    </label>
-                    <textarea
-                      className="form-control"
-                      rows={3}
-                      value={adminNote}
-                      onChange={(event) => setAdminNote(event.target.value)}
-                      placeholder="Enter an optional note for this request"
-                      disabled={
-                        selected.status.toLowerCase() !== "pending" ||
-                        processing
-                      }
-                    />
+                  <div className="col-md-6">
+                    <small className="text-muted">Flight Number</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.flight_number || "-"}
+                    </p>
                   </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Route</small>
+                    <p className="fw-semibold mb-0">
+                      {getRequestRoute(selected)}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Departure Date</small>
+                    <p className="fw-semibold mb-0">
+                      {formatDate(getRequestDate(selected))}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Group Fare at Request Time</small>
+                    <p className="fw-semibold mb-0">
+                      {getRequestFare(selected)}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Flight Type</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.flight_type || "-"}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Transit Duration</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.transit_hours != null ||
+                      selected.transit_minutes != null
+                        ? `${selected.transit_hours || 0}h ${
+                            selected.transit_minutes || 0
+                          }m`
+                        : "-"}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Connection Type</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.connection_type || "-"}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Stops</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.stops ?? "-"}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Total Seats</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.total_seats ?? "-"}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Available Seats at Request Time</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.available_seats ?? "-"}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Passenger Count</small>
+                    <p className="fw-semibold mb-0">
+                      {selected.passenger_count}
+                    </p>
+                  </div>
+
+                  <div className="col-md-6">
+                    <small className="text-muted">Request Date</small>
+                    <p className="fw-semibold mb-0">
+                      {formatDate(selected.created_at)}
+                    </p>
+                  </div>
+                </div>
+
+                <h6 className="fw-bold border-bottom pb-2 mb-3">
+                  Agent Uploaded Document
+                </h6>
+
+                <div className="border rounded p-3 mb-4">
+                  {selected.document_path ? (
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                      <div>
+                        <strong>Document uploaded</strong>
+                        <small className="d-block text-muted">
+                          PDF, JPG, JPEG or PNG
+                        </small>
+                      </div>
+
+                      <div className="d-flex gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-primary"
+                          onClick={() => void handleDocument("preview")}
+                          disabled={documentLoading !== null}
+                        >
+                          {documentLoading === "preview"
+                            ? "Opening..."
+                            : "Preview"}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => void handleDocument("download")}
+                          disabled={documentLoading !== null}
+                        >
+                          {documentLoading === "download"
+                            ? "Downloading..."
+                            : "Download"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-muted mb-0">
+                      No document uploaded by the agent. Document upload is optional.
+                    </p>
+                  )}
+                </div>
+
+                <h6 className="fw-bold border-bottom pb-2 mb-3">
+                  Request Status
+                </h6>
+
+                <div className="mb-3">
+                  <span className={`badge ${statusClass(selected.status)}`}>
+                    {selected.status.toUpperCase()}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="form-label fw-semibold">
+                    Admin Note
+                  </label>
+                  <textarea
+                    className="form-control"
+                    rows={3}
+                    value={adminNote}
+                    onChange={(event) => setAdminNote(event.target.value)}
+                    placeholder="Enter an optional note for this request"
+                    disabled={
+                      selected.status.toLowerCase() !== "pending" ||
+                      processing
+                    }
+                  />
                 </div>
               </div>
 
@@ -586,7 +800,7 @@ export default function AdminGroupFareRequestsPage() {
                   type="button"
                   className="btn btn-outline-secondary"
                   onClick={() => setSelected(null)}
-                  disabled={processing}
+                  disabled={processing || documentLoading !== null}
                 >
                   Close
                 </button>
@@ -597,7 +811,7 @@ export default function AdminGroupFareRequestsPage() {
                       type="button"
                       className="btn btn-danger"
                       onClick={() => void updateRequest("rejected")}
-                      disabled={processing}
+                      disabled={processing || documentLoading !== null}
                     >
                       {processing ? "Processing..." : "Reject Request"}
                     </button>
@@ -606,7 +820,7 @@ export default function AdminGroupFareRequestsPage() {
                       type="button"
                       className="btn btn-success"
                       onClick={() => void updateRequest("approved")}
-                      disabled={processing}
+                      disabled={processing || documentLoading !== null}
                     >
                       {processing ? "Processing..." : "Approve Request"}
                     </button>
