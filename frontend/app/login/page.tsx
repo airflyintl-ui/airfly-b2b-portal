@@ -5,6 +5,13 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import API from "../../services/api";
 
+type LoginResponse = {
+  success?: boolean;
+  token?: string;
+  agent?: Record<string, unknown>;
+  message?: string;
+};
+
 export default function Login() {
   const router = useRouter();
 
@@ -26,12 +33,7 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const loginURL = `${API}/login`;
-
-      console.log("Laravel API:", API);
-      console.log("Login URL:", loginURL);
-
-      const response = await fetch(loginURL, {
+      const response = await fetch(`${API}/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -39,39 +41,31 @@ export default function Login() {
         },
         body: JSON.stringify({
           email: email.trim(),
-          password: password,
+          password,
         }),
       });
 
-      console.log("HTTP Status:", response.status);
-
       const responseText = await response.text();
 
-      console.log("Laravel Response:", responseText);
-
-      let data;
+      let data: LoginResponse;
 
       try {
-        data = JSON.parse(responseText);
-      } catch (jsonError) {
-        console.error("Invalid JSON response:", jsonError);
-
+        data = JSON.parse(responseText) as LoginResponse;
+      } catch {
         alert(
           `Laravel API returned an invalid response.\nHTTP Status: ${response.status}`
         );
-
         return;
       }
 
-      // Login successful
       if (response.ok && data.success && data.token) {
         // Clear previous Admin session
         localStorage.removeItem("admin_token");
 
-        // Save Agent authentication token
-        localStorage.setItem("token", data.token || "");
+        // Save Agent authentication
+        localStorage.setItem("token", data.token);
 
-        // Save agent information
+        // Save Agent information
         localStorage.setItem(
           "agent",
           JSON.stringify(data.agent || {})
@@ -79,21 +73,26 @@ export default function Login() {
 
         alert("Login Successful");
 
-        router.push("/dashboard");
+        // Return to Group Fare page if login was requested from there.
+        const returnTo = new URLSearchParams(
+          window.location.search
+        ).get("returnTo");
 
+        const redirectPath =
+          returnTo === "/agent/group-fares"
+            ? "/agent/group-fares"
+            : "/dashboard";
+
+        router.replace(redirectPath);
         return;
       }
 
-      // Laravel returned an error
-      alert(
-        data.message ||
-          "Invalid email or password"
-      );
+      alert(data.message || "Invalid email or password");
     } catch (error) {
       console.error("LOGIN ERROR:", error);
 
       alert(
-        "Cannot connect to Laravel API.\n\nPlease make sure Laravel backend is running."
+        "Cannot connect to Laravel API.\n\nPlease make sure the backend is available."
       );
     } finally {
       setLoading(false);
@@ -118,7 +117,6 @@ export default function Login() {
         }}
       >
         <div className="card-body p-4">
-          {/* LOGO / HEADER */}
           <div className="text-center mb-4">
             <Image
               src="/images/logo.jpg"
@@ -143,70 +141,64 @@ export default function Login() {
             </p>
           </div>
 
-          {/* EMAIL */}
-          <div className="mb-3">
-            <label className="form-label fw-semibold">
-              Email
-            </label>
-
-            <input
-              type="email"
-              className="form-control"
-              placeholder="Enter Email"
-              value={email}
-              disabled={loading}
-              onChange={(e) =>
-                setEmail(e.target.value)
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  handleLogin();
-                }
-              }}
-            />
-          </div>
-
-          {/* PASSWORD */}
-          <div className="mb-3">
-            <label className="form-label fw-semibold">
-              Password
-            </label>
-
-            <input
-              type="password"
-              className="form-control"
-              placeholder="Enter Password"
-              value={password}
-              disabled={loading}
-              onChange={(e) =>
-                setPassword(e.target.value)
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  handleLogin();
-                }
-              }}
-            />
-          </div>
-
-          {/* LOGIN BUTTON */}
-          <button
-            type="button"
-            className="btn btn-primary w-100"
-            onClick={handleLogin}
-            disabled={loading}
-            style={{
-              height: "45px",
-              fontWeight: "600",
-              fontSize: "16px",
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleLogin();
             }}
           >
-            {loading
-              ? "Logging in..."
-              : "Login"}
-          </button>
+            <div className="mb-3">
+              <label className="form-label fw-semibold">
+                Email
+              </label>
 
-          {/* REGISTER NEW AGENCY */}
+              <input
+                type="email"
+                className="form-control"
+                placeholder="Enter Email"
+                value={email}
+                disabled={loading}
+                onChange={(event) =>
+                  setEmail(event.target.value)
+                }
+                autoComplete="username"
+                required
+              />
+            </div>
+
+            <div className="mb-3">
+              <label className="form-label fw-semibold">
+                Password
+              </label>
+
+              <input
+                type="password"
+                className="form-control"
+                placeholder="Enter Password"
+                value={password}
+                disabled={loading}
+                onChange={(event) =>
+                  setPassword(event.target.value)
+                }
+                autoComplete="current-password"
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="btn btn-primary w-100"
+              disabled={loading}
+              style={{
+                height: "45px",
+                fontWeight: "600",
+                fontSize: "16px",
+              }}
+            >
+              {loading ? "Logging in..." : "Login"}
+            </button>
+          </form>
+
           <div className="text-center mt-3">
             <span className="text-muted">
               Don&apos;t have an agency account?
@@ -224,7 +216,6 @@ export default function Login() {
             </button>
           </div>
 
-          {/* FOOTER */}
           <p className="text-center mt-4 mb-0 text-muted">
             AIR FLY INTERNATIONAL B2B Portal
           </p>
