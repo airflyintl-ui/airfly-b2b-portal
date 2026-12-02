@@ -17,6 +17,11 @@ type GroupFareOffer = {
   total_seats: number;
 };
 
+type GroupFareRequestPassenger = {
+  id: number;
+  passenger_name: string;
+};
+
 type GroupFareRequestDocument = {
   id: number;
   original_name: string;
@@ -49,6 +54,7 @@ type GroupFareRequest = {
   contact_number: string;
   contact_email?: string | null;
   document_path?: string | null;
+  passengers?: GroupFareRequestPassenger[];
   documents?: GroupFareRequestDocument[];
   status: string;
   admin_note?: string | null;
@@ -216,6 +222,7 @@ export default function AdminGroupFareRequestsPage() {
       }
 
       const endpoint = action === "preview" ? "preview" : "download";
+
       const documentUrl =
         documentId !== undefined
           ? `${API}/admin/group-fare-requests/${selected.id}/documents/${documentId}/${endpoint}`
@@ -241,6 +248,7 @@ export default function AdminGroupFareRequestsPage() {
         const data = (await response.json().catch(() => null)) as
           | ApiResponse
           | null;
+
         throw new Error(
           data?.message || "Unable to access the uploaded document."
         );
@@ -260,6 +268,7 @@ export default function AdminGroupFareRequestsPage() {
         link.href = fileUrl;
         link.download =
           originalName || `group-fare-request-${selected.id}-document`;
+
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -268,6 +277,7 @@ export default function AdminGroupFareRequestsPage() {
       window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
     } catch (err: unknown) {
       previewWindow?.close();
+
       setError(
         err instanceof Error
           ? err.message
@@ -282,6 +292,12 @@ export default function AdminGroupFareRequestsPage() {
     if (!selected) return;
 
     const actionLabel = status === "approved" ? "approve" : "reject";
+
+    // Rejection reason is mandatory.
+    if (status === "rejected" && !adminNote.trim()) {
+      setError("Please enter a rejection reason before rejecting this request.");
+      return;
+    }
 
     if (
       !window.confirm(
@@ -510,6 +526,7 @@ export default function AdminGroupFareRequestsPage() {
                             request.agent?.name ||
                             `Agent #${request.agent_id}`}
                         </strong>
+
                         {request.agent?.email && (
                           <small className="d-block text-muted">
                             {request.agent.email}
@@ -632,6 +649,44 @@ export default function AdminGroupFareRequestsPage() {
                 </div>
 
                 <h6 className="fw-bold border-bottom pb-2 mb-3">
+                  Passenger Details
+                </h6>
+
+                <div className="border rounded p-3 mb-4">
+                  {selected.passengers && selected.passengers.length > 0 ? (
+                    <div className="table-responsive">
+                      <table className="table table-sm table-bordered align-middle mb-0">
+                        <thead className="table-light">
+                          <tr>
+                            <th style={{ width: "70px" }}>#</th>
+                            <th>Passenger Name</th>
+                          </tr>
+                        </thead>
+
+                        <tbody>
+                          {selected.passengers.map((passenger, index) => (
+                            <tr key={passenger.id}>
+                              <td>{index + 1}</td>
+                              <td className="fw-semibold">
+                                {passenger.passenger_name}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-muted mb-0">
+                      No individual passenger names are available for this request.
+                    </p>
+                  )}
+
+                  <small className="text-muted d-block mt-2">
+                    Passenger count: {selected.passenger_count}
+                  </small>
+                </div>
+
+                <h6 className="fw-bold border-bottom pb-2 mb-3">
                   Requested Flight Details
                 </h6>
 
@@ -712,7 +767,9 @@ export default function AdminGroupFareRequestsPage() {
                   </div>
 
                   <div className="col-md-6">
-                    <small className="text-muted">Available Seats at Request Time</small>
+                    <small className="text-muted">
+                      Available Seats at Request Time
+                    </small>
                     <p className="fw-semibold mb-0">
                       {selected.available_seats ?? "-"}
                     </p>
@@ -754,6 +811,7 @@ export default function AdminGroupFareRequestsPage() {
                                 {uploadedDocument.original_name ||
                                   `Document #${uploadedDocument.id}`}
                               </strong>
+
                               <small className="text-muted">
                                 {uploadedDocument.mime_type || "Uploaded file"}
                                 {uploadedDocument.file_size
@@ -856,21 +914,40 @@ export default function AdminGroupFareRequestsPage() {
                   </span>
                 </div>
 
+                {selected.status.toLowerCase() !== "pending" &&
+                  selected.admin_note && (
+                    <div className="alert alert-info">
+                      <strong>Admin Note / Rejection Reason:</strong>
+                      <p className="mb-0 mt-1">{selected.admin_note}</p>
+                    </div>
+                  )}
+
                 <div>
                   <label className="form-label fw-semibold">
                     Admin Note
                   </label>
+
                   <textarea
                     className="form-control"
                     rows={3}
                     value={adminNote}
                     onChange={(event) => setAdminNote(event.target.value)}
-                    placeholder="Enter an optional note for this request"
+                    placeholder={
+                      selected.status.toLowerCase() === "pending"
+                        ? "Enter a note. Rejection reason is required when rejecting."
+                        : "Admin note"
+                    }
                     disabled={
                       selected.status.toLowerCase() !== "pending" ||
                       processing
                     }
                   />
+
+                  {selected.status.toLowerCase() === "pending" && (
+                    <small className="text-muted">
+                      Rejection করলে এই ঘরে কারণ লিখতে হবে।
+                    </small>
+                  )}
                 </div>
               </div>
 
