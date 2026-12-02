@@ -74,10 +74,24 @@ type ApiResponse = {
   errors?: Record<string, string[]>;
 };
 
+type ParseResult = {
+  sectors: SectorForm[];
+  warnings: string[];
+};
+
 const MONTHS: Record<string, number> = {
-  JAN: 0, FEB: 1, MAR: 2, APR: 3,
-  MAY: 4, JUN: 5, JUL: 6, AUG: 7,
-  SEP: 8, OCT: 9, NOV: 10, DEC: 11,
+  JAN: 0,
+  FEB: 1,
+  MAR: 2,
+  APR: 3,
+  MAY: 4,
+  JUN: 5,
+  JUL: 6,
+  AUG: 7,
+  SEP: 8,
+  OCT: 9,
+  NOV: 10,
+  DEC: 11,
 };
 
 const emptyDate = (): ParsedDate => ({
@@ -106,11 +120,18 @@ const emptyForm: OfferForm = {
   sectors: [],
 };
 
-function getErrorMessage(data: ApiResponse, fallback: string): string {
+function getErrorMessage(
+  data: ApiResponse,
+  fallback: string
+): string {
   if (data.errors) {
     const messages = Object.values(data.errors).flat();
-    if (messages.length) return messages.join(" ");
+
+    if (messages.length) {
+      return messages.join(" ");
+    }
   }
+
   return data.message || fallback;
 }
 
@@ -132,22 +153,10 @@ function formatDate(value?: string | null): string {
   });
 }
 
-function formatFare(
-  fare?: number | string | null,
-  currency?: string | null
-): string {
-  if (fare === null || fare === undefined || fare === "") {
-    return "Not set";
-  }
-
-  const amount = Number(fare);
-
-  if (!Number.isFinite(amount)) return String(fare);
-
-  return `${amount.toLocaleString("en-US")} ${currency || "BDT"}`;
-}
-
-function emptySector(origin = "", destination = ""): SectorForm {
+function emptySector(
+  origin = "",
+  destination = ""
+): SectorForm {
   return {
     origin,
     destination,
@@ -157,6 +166,7 @@ function emptySector(origin = "", destination = ""): SectorForm {
 
 /**
  * Supported examples:
+ *
  * DAC MCT OV 09,12 DEC
  * DAC SLL OV 04,10,16 DEC T-3.25
  * DAC DMM OV 09 DEC T-7
@@ -168,9 +178,15 @@ function emptySector(origin = "", destination = ""): SectorForm {
  * T-3.25 = 3 hours 25 minutes
  * T-2:30 = 2 hours 30 minutes
  * T-2/5  = 2 hours 5 minutes
+ * T-3/6  = 3 hours 6 minutes
  */
-function parseNotice(notice: string, year: number): SectorForm[] {
+
+function parseNotice(
+  notice: string,
+  year: number
+): ParseResult {
   const grouped = new Map<string, SectorForm>();
+  const warnings: string[] = [];
 
   const lines = notice
     .split(/\r?\n/)
@@ -178,14 +194,18 @@ function parseNotice(notice: string, year: number): SectorForm[] {
     .filter(Boolean);
 
   for (const line of lines) {
-    // Ignore headings such as FROM CHITTAGONG.
-    if (/^FROM\s+[A-Z\s]+$/.test(line)) continue;
+    if (/^FROM\s+[A-Z\s]+$/.test(line)) {
+      continue;
+    }
 
     const header = line.match(
       /^([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+(.+)$/i
     );
 
-    if (!header) continue;
+    if (!header) {
+      warnings.push(`Unsupported notice line: ${line}`);
+      continue;
+    }
 
     const origin = header[1];
     const destination = header[2];
@@ -196,23 +216,31 @@ function parseNotice(notice: string, year: number): SectorForm[] {
       /\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/i
     );
 
-    if (!monthMatch || monthMatch.index === undefined) continue;
+    if (!monthMatch || monthMatch.index === undefined) {
+      warnings.push(`Month not found: ${line}`);
+      continue;
+    }
 
     const month = MONTHS[monthMatch[1]];
 
-    if (month === undefined) continue;
+    if (month === undefined) {
+      warnings.push(`Unsupported month: ${line}`);
+      continue;
+    }
 
     const dayText = remaining.slice(0, monthMatch.index);
 
-    // Supports comma, ampersand and date ranges.
     const dayMatches = Array.from(
-      dayText.matchAll(/(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g)
+      dayText.matchAll(
+        /(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g
+      )
     );
 
     const days: number[] = [];
 
     for (const dayMatch of dayMatches) {
       const startDay = Number(dayMatch[1]);
+
       const endDay = dayMatch[2]
         ? Number(dayMatch[2])
         : startDay;
@@ -224,21 +252,26 @@ function parseNotice(notice: string, year: number): SectorForm[] {
         endDay > 31 ||
         endDay < startDay
       ) {
+        warnings.push(`Invalid date range: ${line}`);
         continue;
       }
 
       for (let day = startDay; day <= endDay; day++) {
-        if (!days.includes(day)) days.push(day);
+        if (!days.includes(day)) {
+          days.push(day);
+        }
       }
     }
 
-    if (!days.length) continue;
+    if (!days.length) {
+      warnings.push(`No valid travel dates: ${line}`);
+      continue;
+    }
 
     const afterMonth = remaining.slice(
       monthMatch.index + monthMatch[0].length
     );
 
-    // T-2/5, T-3.25 and T-2:30.
     const transitMatch = afterMonth.match(
       /\bT-(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\b/i
     );
@@ -251,7 +284,10 @@ function parseNotice(notice: string, year: number): SectorForm[] {
       ? Number(transitMatch[2])
       : 0;
 
-    if (transitMinutes > 59) continue;
+    if (transitMinutes > 59) {
+      warnings.push(`Invalid transit minutes: ${line}`);
+      continue;
+    }
 
     const flightTagMatch = afterMonth.match(/\(([MN])\)/i);
 
@@ -295,6 +331,9 @@ function parseNotice(notice: string, year: number): SectorForm[] {
         date.getUTCMonth() !== month ||
         date.getUTCDate() !== day
       ) {
+        warnings.push(
+          `Invalid calendar date: ${day} ${monthMatch[1]} ${year}`
+        );
         continue;
       }
 
@@ -304,11 +343,26 @@ function parseNotice(notice: string, year: number): SectorForm[] {
         String(day).padStart(2, "0"),
       ].join("-");
 
-      const alreadyExists = sector.dates.some(
+      const existing = sector.dates.find(
         (item) => item.departure_date === departureDate
       );
 
-      if (alreadyExists) continue;
+      if (existing) {
+        const sameEntry =
+          existing.airline_code === airlineCode &&
+          Number(existing.transit_hours) === transitHours &&
+          Number(existing.transit_minutes) === transitMinutes &&
+          existing.flight_type === flightType &&
+          existing.notice_food === foodText;
+
+        warnings.push(
+          sameEntry
+            ? `Duplicate date: ${origin}-${destination} on ${departureDate}.`
+            : `Conflicting entry: ${origin}-${destination} on ${departureDate}. The notice contains different airline, transit, flight type or food details.`
+        );
+
+        continue;
+      }
 
       sector.dates.push({
         ...emptyDate(),
@@ -323,17 +377,23 @@ function parseNotice(notice: string, year: number): SectorForm[] {
     }
   }
 
-  return Array.from(grouped.values())
-    .map((sector) => ({
-      ...sector,
-      dates: sector.dates.sort((a, b) =>
-        a.departure_date.localeCompare(b.departure_date)
-      ),
-    }))
-    .filter((sector) => sector.dates.length > 0);
+  return {
+    sectors: Array.from(grouped.values())
+      .map((sector) => ({
+        ...sector,
+        dates: sector.dates.sort((a, b) =>
+          a.departure_date.localeCompare(b.departure_date)
+        ),
+      }))
+      .filter((sector) => sector.dates.length > 0),
+
+    warnings,
+  };
 }
 
-function makeDateFromLegacy(offer: GroupFareOffer): ParsedDate {
+function makeDateFromLegacy(
+  offer: GroupFareOffer
+): ParsedDate {
   return {
     ...emptyDate(),
     departure_date: dateValue(offer.departure_date),
@@ -345,7 +405,9 @@ function makeDateFromLegacy(offer: GroupFareOffer): ParsedDate {
   };
 }
 
-function normalizeDate(date: GroupFareDate): ParsedDate {
+function normalizeDate(
+  date: GroupFareDate
+): ParsedDate {
   return {
     ...emptyDate(),
     ...date,
@@ -360,7 +422,9 @@ function normalizeDate(date: GroupFareDate): ParsedDate {
     connection_type: date.connection_type ?? null,
     stops: date.stops ?? 0,
     total_seats:
-      date.total_seats == null ? null : String(date.total_seats),
+      date.total_seats == null
+        ? null
+        : String(date.total_seats),
     available_seats:
       date.available_seats == null
         ? null
@@ -403,7 +467,10 @@ function validateDateForPublish(
     return `Departure Date ${index + 1}: connection type is required.`;
   }
 
-  if (date.total_seats === "" || date.total_seats === null) {
+  if (
+    date.total_seats === "" ||
+    date.total_seats === null
+  ) {
     return `Departure Date ${index + 1}: total seats are required.`;
   }
 
@@ -430,6 +497,36 @@ function validateDateForPublish(
   return null;
 }
 
+function validateSectorForPublish(
+  sector: SectorForm
+): string | null {
+  if (
+    !sector.origin.trim() ||
+    !sector.destination.trim()
+  ) {
+    return "Origin and destination are required.";
+  }
+
+  const activeDates = sector.dates.filter(
+    (date) => date.is_active
+  );
+
+  if (!activeDates.length) {
+    return "At least one active departure date is required.";
+  }
+
+  for (let index = 0; index < activeDates.length; index++) {
+    const message = validateDateForPublish(
+      activeDates[index],
+      index
+    );
+
+    if (message) return message;
+  }
+
+  return null;
+}
+
 export default function AdminGroupFaresPage() {
   const router = useRouter();
 
@@ -443,6 +540,7 @@ export default function AdminGroupFaresPage() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<OfferForm>(emptyForm);
   const [noticePreview, setNoticePreview] = useState(false);
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
 
   const loadOffers = useCallback(async () => {
     const token = localStorage.getItem("admin_token");
@@ -468,21 +566,31 @@ export default function AdminGroupFaresPage() {
 
       const data: ApiResponse = await response.json();
 
-      if (response.status === 401 || response.status === 403) {
+      if (
+        response.status === 401 ||
+        response.status === 403
+      ) {
         router.push("/admin/login");
         return;
       }
 
       if (!response.ok || !data.success) {
         throw new Error(
-          getErrorMessage(data, "Failed to load Group Fare offers.")
+          getErrorMessage(
+            data,
+            "Failed to load Group Fare offers."
+          )
         );
       }
 
-      setOffers(Array.isArray(data.offers) ? data.offers : []);
+      setOffers(
+        Array.isArray(data.offers) ? data.offers : []
+      );
     } catch (err: unknown) {
       setError(
-        err instanceof Error ? err.message : "Failed to load offers."
+        err instanceof Error
+          ? err.message
+          : "Failed to load offers."
       );
     } finally {
       setLoading(false);
@@ -515,32 +623,41 @@ export default function AdminGroupFaresPage() {
   ) {
     setForm((previous) => ({
       ...previous,
-      sectors: previous.sectors.map((sector, currentSectorIndex) => {
-        if (currentSectorIndex !== sectorIndex) return sector;
+      sectors: previous.sectors.map(
+        (sector, currentSectorIndex) => {
+          if (currentSectorIndex !== sectorIndex) {
+            return sector;
+          }
 
-        return {
-          ...sector,
-          dates: sector.dates.map((date, currentDateIndex) =>
-            currentDateIndex === dateIndex
-              ? { ...date, [field]: value }
-              : date
-          ),
-        };
-      }),
+          return {
+            ...sector,
+            dates: sector.dates.map(
+              (date, currentDateIndex) =>
+                currentDateIndex === dateIndex
+                  ? { ...date, [field]: value }
+                  : date
+            ),
+          };
+        }
+      ),
     }));
   }
 
   function parseAndPreview() {
     const year = Number(form.year);
 
-    if (!Number.isInteger(year) || year < 2020 || year > 2100) {
+    if (
+      !Number.isInteger(year) ||
+      year < 2020 ||
+      year > 2100
+    ) {
       alert("Please enter a valid travel year.");
       return;
     }
 
-    const parsed = parseNotice(form.notice_text, year);
+    const result = parseNotice(form.notice_text, year);
 
-    if (!parsed.length) {
+    if (!result.sectors.length) {
       alert(
         "No supported sector/date lines were found. Please check the notice format."
       );
@@ -549,10 +666,11 @@ export default function AdminGroupFaresPage() {
 
     setForm((previous) => ({
       ...previous,
-      sectors: parsed,
+      sectors: result.sectors,
       status: "draft",
     }));
 
+    setParseWarnings(result.warnings);
     setNoticePreview(true);
     setError("");
   }
@@ -560,7 +678,10 @@ export default function AdminGroupFaresPage() {
   function addSector() {
     setForm((previous) => ({
       ...previous,
-      sectors: [...previous.sectors, emptySector()],
+      sectors: [
+        ...previous.sectors,
+        emptySector(),
+      ],
     }));
   }
 
@@ -578,13 +699,19 @@ export default function AdminGroupFaresPage() {
       ...previous,
       sectors: previous.sectors.map((sector, index) =>
         index === sectorIndex
-          ? { ...sector, dates: [...sector.dates, emptyDate()] }
+          ? {
+              ...sector,
+              dates: [...sector.dates, emptyDate()],
+            }
           : sector
       ),
     }));
   }
 
-  function removeDate(sectorIndex: number, dateIndex: number) {
+  function removeDate(
+    sectorIndex: number,
+    dateIndex: number
+  ) {
     setForm((previous) => ({
       ...previous,
       sectors: previous.sectors.map((sector, index) => {
@@ -593,10 +720,11 @@ export default function AdminGroupFaresPage() {
         if (sector.dates[dateIndex]?.id) {
           return {
             ...sector,
-            dates: sector.dates.map((date, currentIndex) =>
-              currentIndex === dateIndex
-                ? { ...date, is_active: false }
-                : date
+            dates: sector.dates.map(
+              (date, currentIndex) =>
+                currentIndex === dateIndex
+                  ? { ...date, is_active: false }
+                  : date
             ),
           };
         }
@@ -604,7 +732,8 @@ export default function AdminGroupFaresPage() {
         return {
           ...sector,
           dates: sector.dates.filter(
-            (_, currentIndex) => currentIndex !== dateIndex
+            (_, currentIndex) =>
+              currentIndex !== dateIndex
           ),
         };
       }),
@@ -616,9 +745,11 @@ export default function AdminGroupFaresPage() {
       ...emptyForm,
       year: String(new Date().getFullYear()),
     });
+
     setEditingId(null);
     setShowForm(false);
     setNoticePreview(false);
+    setParseWarnings([]);
     setError("");
   }
 
@@ -636,7 +767,8 @@ export default function AdminGroupFaresPage() {
     setEditingId(offer.id);
 
     setForm({
-      notice_text: offer.notice_text || offer.description || "",
+      notice_text:
+        offer.notice_text || offer.description || "",
       year: String(
         dates[0]?.departure_date
           ? dates[0].departure_date.slice(0, 4)
@@ -655,8 +787,10 @@ export default function AdminGroupFaresPage() {
       ],
     });
 
+    setParseWarnings([]);
     setNoticePreview(true);
     setShowForm(true);
+    setError("");
   }
 
   function buildDatePayload(date: ParsedDate) {
@@ -664,7 +798,8 @@ export default function AdminGroupFaresPage() {
       ...(date.id ? { id: date.id } : {}),
       departure_date: date.departure_date,
       airline_name: date.airline_name?.trim() || null,
-      flight_number: date.flight_number?.trim().toUpperCase() || null,
+      flight_number:
+        date.flight_number?.trim().toUpperCase() || null,
       fare:
         date.fare === "" || date.fare === null
           ? null
@@ -676,35 +811,27 @@ export default function AdminGroupFaresPage() {
       connection_type: date.connection_type || null,
       stops: Number(date.stops || 0),
       total_seats:
-        date.total_seats === "" || date.total_seats === null
+        date.total_seats === "" ||
+        date.total_seats === null
           ? null
           : Number(date.total_seats),
       available_seats:
-        date.available_seats === "" || date.available_seats === null
+        date.available_seats === "" ||
+        date.available_seats === null
           ? null
           : Number(date.available_seats),
       is_active: date.is_active,
     };
   }
 
-  function validateSectorForPublish(sector: SectorForm): string | null {
-    if (!sector.origin.trim() || !sector.destination.trim()) {
-      return "Origin and destination are required.";
-    }
-
-    if (!sector.dates.length) {
-      return "Each sector must have at least one departure date.";
-    }
-
-    for (let index = 0; index < sector.dates.length; index++) {
-      const message = validateDateForPublish(sector.dates[index], index);
-      if (message) return message;
-    }
-
-    return null;
-  }
-
   async function saveDrafts() {
+    if (parseWarnings.length > 0) {
+      alert(
+        "Please resolve the notice warnings before saving. Correct the original notice and parse it again."
+      );
+      return;
+    }
+
     const token = localStorage.getItem("admin_token");
 
     if (!token) {
@@ -718,8 +845,13 @@ export default function AdminGroupFaresPage() {
     }
 
     for (const sector of form.sectors) {
-      if (!sector.origin.trim() || !sector.destination.trim()) {
-        alert("Every sector needs an Origin and Destination.");
+      if (
+        !sector.origin.trim() ||
+        !sector.destination.trim()
+      ) {
+        alert(
+          "Every sector needs an Origin and Destination."
+        );
         return;
       }
 
@@ -730,7 +862,9 @@ export default function AdminGroupFaresPage() {
         return;
       }
 
-      if (sector.dates.some((date) => !date.departure_date)) {
+      if (
+        sector.dates.some((date) => !date.departure_date)
+      ) {
         alert(
           `A departure date is missing in ${sector.origin}-${sector.destination}.`
         );
@@ -738,11 +872,17 @@ export default function AdminGroupFaresPage() {
       }
     }
 
+    let savedCount = 0;
+    const savedSectors: string[] = [];
+
     try {
       setSaving(true);
       setError("");
 
       for (const sector of form.sectors) {
+        const sectorName =
+          `${sector.origin}-${sector.destination}`;
+
         const payload = {
           origin: sector.origin.trim().toUpperCase(),
           destination: sector.destination.trim().toUpperCase(),
@@ -755,7 +895,8 @@ export default function AdminGroupFaresPage() {
         };
 
         const isEditingThisOffer =
-          editingId !== null && form.sectors.length === 1;
+          editingId !== null &&
+          form.sectors.length === 1;
 
         const response = await fetch(
           isEditingThisOffer
@@ -774,7 +915,10 @@ export default function AdminGroupFaresPage() {
 
         const data: ApiResponse = await response.json();
 
-        if (response.status === 401 || response.status === 403) {
+        if (
+          response.status === 401 ||
+          response.status === 403
+        ) {
           router.push("/admin/login");
           return;
         }
@@ -783,28 +927,56 @@ export default function AdminGroupFaresPage() {
           throw new Error(
             getErrorMessage(
               data,
-              `Could not save ${sector.origin}-${sector.destination}.`
+              `Could not save ${sectorName}.`
             )
           );
         }
+
+        savedCount++;
+        savedSectors.push(sectorName);
       }
 
-      alert("Group Fare Draft(s) saved successfully.");
+      alert(
+        "Group Fare Draft(s) saved successfully."
+      );
+
       resetForm();
       await loadOffers();
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : "Draft save failed.";
+        err instanceof Error
+          ? err.message
+          : "Draft save failed.";
 
-      setError(message);
-      alert(message);
+      const finalMessage =
+        savedCount > 0
+          ? `${savedCount} sector(s) saved successfully (${savedSectors.join(
+              ", "
+            )}). Another sector failed: ${message}. Please refresh and check saved offers before retrying.`
+          : message;
+
+      setError(finalMessage);
+      alert(finalMessage);
+
+      if (savedCount > 0) {
+        await loadOffers();
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  async function saveOffer(e: React.FormEvent<HTMLFormElement>) {
+  async function saveOffer(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
     e.preventDefault();
+
+    if (parseWarnings.length > 0) {
+      alert(
+        "Please resolve the notice warnings before saving."
+      );
+      return;
+    }
 
     if (form.sectors.length !== 1) {
       alert(
@@ -815,7 +987,10 @@ export default function AdminGroupFaresPage() {
 
     const sector = form.sectors[0];
 
-    if (!sector.origin.trim() || !sector.destination.trim()) {
+    if (
+      !sector.origin.trim() ||
+      !sector.destination.trim()
+    ) {
       alert("Origin and Destination are required.");
       return;
     }
@@ -833,7 +1008,8 @@ export default function AdminGroupFaresPage() {
     }
 
     if (form.status === "published") {
-      const validationMessage = validateSectorForPublish(sector);
+      const validationMessage =
+        validateSectorForPublish(sector);
 
       if (validationMessage) {
         alert(validationMessage);
@@ -843,7 +1019,9 @@ export default function AdminGroupFaresPage() {
 
     for (const date of sector.dates) {
       if (!date.departure_date) {
-        alert("Every date entry must have a departure date.");
+        alert(
+          "Every date entry must have a departure date."
+        );
         return;
       }
     }
@@ -880,23 +1058,35 @@ export default function AdminGroupFaresPage() {
 
       const data: ApiResponse = await response.json();
 
-      if (response.status === 401 || response.status === 403) {
+      if (
+        response.status === 401 ||
+        response.status === 403
+      ) {
         router.push("/admin/login");
         return;
       }
 
       if (!response.ok || !data.success) {
         throw new Error(
-          getErrorMessage(data, "Could not save Group Fare offer.")
+          getErrorMessage(
+            data,
+            "Could not save Group Fare offer."
+          )
         );
       }
 
-      alert(data.message || "Group Fare offer saved successfully.");
+      alert(
+        data.message ||
+          "Group Fare offer saved successfully."
+      );
+
       resetForm();
       await loadOffers();
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : "Save failed.";
+        err instanceof Error
+          ? err.message
+          : "Save failed.";
 
       setError(message);
       alert(message);
@@ -920,9 +1110,25 @@ export default function AdminGroupFaresPage() {
       const dates = offer.dates || [];
 
       if (dates.length) {
-        for (let index = 0; index < dates.length; index++) {
+        const activeDates = dates.filter(
+          (date) => date.is_active
+        );
+
+        if (!activeDates.length) {
+          alert(
+            "At least one active departure date is required."
+          );
+          openEditForm(offer);
+          return;
+        }
+
+        for (
+          let index = 0;
+          index < activeDates.length;
+          index++
+        ) {
           const message = validateDateForPublish(
-            normalizeDate(dates[index]),
+            normalizeDate(activeDates[index]),
             index
           );
 
@@ -942,6 +1148,7 @@ export default function AdminGroupFaresPage() {
         alert(
           "Please complete all required fare details before publishing."
         );
+
         openEditForm(offer);
         return;
       }
@@ -963,14 +1170,20 @@ export default function AdminGroupFaresPage() {
 
       const data: ApiResponse = await response.json();
 
-      if (response.status === 401 || response.status === 403) {
+      if (
+        response.status === 401 ||
+        response.status === 403
+      ) {
         router.push("/admin/login");
         return;
       }
 
       if (!response.ok || !data.success) {
         throw new Error(
-          getErrorMessage(data, "Could not update offer status.")
+          getErrorMessage(
+            data,
+            "Could not update offer status."
+          )
         );
       }
 
@@ -978,12 +1191,16 @@ export default function AdminGroupFaresPage() {
       await loadOffers();
     } catch (err: unknown) {
       alert(
-        err instanceof Error ? err.message : "Status update failed."
+        err instanceof Error
+          ? err.message
+          : "Status update failed."
       );
     }
   }
 
-  async function deleteOffer(offer: GroupFareOffer) {
+  async function deleteOffer(
+    offer: GroupFareOffer
+  ) {
     if (
       !confirm(
         `Delete Group Fare Notice for ${offer.origin}-${offer.destination}?`
@@ -1013,21 +1230,31 @@ export default function AdminGroupFaresPage() {
 
       const data: ApiResponse = await response.json();
 
-      if (response.status === 401 || response.status === 403) {
+      if (
+        response.status === 401 ||
+        response.status === 403
+      ) {
         router.push("/admin/login");
         return;
       }
 
       if (!response.ok || !data.success) {
         throw new Error(
-          getErrorMessage(data, "Could not delete offer.")
+          getErrorMessage(
+            data,
+            "Could not delete offer."
+          )
         );
       }
 
       alert(data.message || "Offer deleted successfully.");
       await loadOffers();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Delete failed.");
+      alert(
+        err instanceof Error
+          ? err.message
+          : "Delete failed."
+      );
     }
   }
 
@@ -1045,7 +1272,9 @@ export default function AdminGroupFaresPage() {
         offer.description,
         offer.status,
       ].some((value) =>
-        String(value ?? "").toLowerCase().includes(keyword)
+        String(value ?? "")
+          .toLowerCase()
+          .includes(keyword)
       )
     );
   }, [offers, search]);
@@ -1054,7 +1283,10 @@ export default function AdminGroupFaresPage() {
     <main className="container-fluid py-4">
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
         <div>
-          <h2 className="fw-bold mb-1">Group Fare Management</h2>
+          <h2 className="fw-bold mb-1">
+            Group Fare Management
+          </h2>
+
           <p className="text-muted mb-0">
             Manage group fare notices, sectors, travel dates and fares.
           </p>
@@ -1120,7 +1352,10 @@ export default function AdminGroupFaresPage() {
                     }
                     value={form.notice_text}
                     onChange={(e) =>
-                      updateField("notice_text", e.target.value)
+                      updateField(
+                        "notice_text",
+                        e.target.value
+                      )
                     }
                   />
 
@@ -1162,7 +1397,10 @@ export default function AdminGroupFaresPage() {
                     className="form-control"
                     value={form.return_date}
                     onChange={(e) =>
-                      updateField("return_date", e.target.value)
+                      updateField(
+                        "return_date",
+                        e.target.value
+                      )
                     }
                   />
                 </div>
@@ -1176,7 +1414,10 @@ export default function AdminGroupFaresPage() {
                     className="form-select"
                     value={form.status}
                     onChange={(e) =>
-                      updateField("status", e.target.value as FareStatus)
+                      updateField(
+                        "status",
+                        e.target.value as FareStatus
+                      )
                     }
                     disabled={!editingId}
                   >
@@ -1197,7 +1438,7 @@ export default function AdminGroupFaresPage() {
                     type="button"
                     className="btn btn-outline-primary"
                     onClick={parseAndPreview}
-                    disabled={!form.notice_text.trim()}
+                    disabled={!form.notice_text.trim() || saving}
                   >
                     Parse Notice & Preview Sectors
                   </button>
@@ -1213,7 +1454,10 @@ export default function AdminGroupFaresPage() {
                     rows={2}
                     value={form.description}
                     onChange={(e) =>
-                      updateField("description", e.target.value)
+                      updateField(
+                        "description",
+                        e.target.value
+                      )
                     }
                   />
                 </div>
@@ -1228,7 +1472,10 @@ export default function AdminGroupFaresPage() {
                     rows={2}
                     value={form.terms_conditions}
                     onChange={(e) =>
-                      updateField("terms_conditions", e.target.value)
+                      updateField(
+                        "terms_conditions",
+                        e.target.value
+                      )
                     }
                   />
                 </div>
@@ -1238,11 +1485,38 @@ export default function AdminGroupFaresPage() {
                 <>
                   <hr className="my-4" />
 
+                  {parseWarnings.length > 0 && (
+                    <div
+                      className="alert alert-warning"
+                      role="alert"
+                    >
+                      <h6 className="fw-bold">
+                        Notice Review Required
+                      </h6>
+
+                      <p className="mb-2">
+                        Duplicate or unsupported entries were found.
+                        Review the original notice and correct it before saving.
+                      </p>
+
+                      <ul className="mb-0">
+                        {parseWarnings.map(
+                          (warning, index) => (
+                            <li key={`${index}-${warning}`}>
+                              {warning}
+                            </li>
+                          )
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
                   <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                     <div>
                       <h5 className="fw-bold mb-1">
                         Sector-wise Flight & Fare Details
                       </h5>
+
                       <small className="text-muted">
                         Add fare and flight details separately for each date.
                         Blank fare fields are allowed in Draft.
@@ -1258,420 +1532,466 @@ export default function AdminGroupFaresPage() {
                     </button>
                   </div>
 
-                  {form.sectors.map((sector, sectorIndex) => (
-                    <div
-                      className="card border mb-4"
-                      key={`${sector.origin}-${sector.destination}-${sectorIndex}`}
-                    >
-                      <div className="card-header bg-light d-flex justify-content-between align-items-center flex-wrap gap-2">
-                        <strong>Sector #{sectorIndex + 1}</strong>
-
-                        {form.sectors.length > 1 && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-danger"
-                            onClick={() => removeSector(sectorIndex)}
-                          >
-                            Remove Sector
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="card-body">
-                        <div className="row g-3 mb-3">
-                          <div className="col-md-6">
-                            <label className="form-label fw-semibold">
-                              Origin *
-                            </label>
-
-                            <input
-                              className="form-control text-uppercase"
-                              maxLength={10}
-                              value={sector.origin}
-                              onChange={(e) =>
-                                setForm((previous) => ({
-                                  ...previous,
-                                  sectors: previous.sectors.map(
-                                    (item, index) =>
-                                      index === sectorIndex
-                                        ? {
-                                            ...item,
-                                            origin: e.target.value.toUpperCase(),
-                                          }
-                                        : item
-                                  ),
-                                }))
-                              }
-                              required
-                            />
-                          </div>
-
-                          <div className="col-md-6">
-                            <label className="form-label fw-semibold">
-                              Destination *
-                            </label>
-
-                            <input
-                              className="form-control text-uppercase"
-                              maxLength={10}
-                              value={sector.destination}
-                              onChange={(e) =>
-                                setForm((previous) => ({
-                                  ...previous,
-                                  sectors: previous.sectors.map(
-                                    (item, index) =>
-                                      index === sectorIndex
-                                        ? {
-                                            ...item,
-                                            destination: e.target.value.toUpperCase(),
-                                          }
-                                        : item
-                                  ),
-                                }))
-                              }
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                  {form.sectors.map(
+                    (sector, sectorIndex) => (
+                      <div
+                        className="card border mb-4"
+                        key={`${sector.origin}-${sector.destination}-${sectorIndex}`}
+                      >
+                        <div className="card-header bg-light d-flex justify-content-between align-items-center flex-wrap gap-2">
                           <strong>
-                            {sector.origin || "Origin"} →{" "}
-                            {sector.destination || "Destination"}
+                            Sector #{sectorIndex + 1}
                           </strong>
 
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-primary"
-                            onClick={() => addDate(sectorIndex)}
-                          >
-                            + Add Travel Date
-                          </button>
+                          {form.sectors.length > 1 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-danger"
+                              onClick={() =>
+                                removeSector(sectorIndex)
+                              }
+                            >
+                              Remove Sector
+                            </button>
+                          )}
                         </div>
 
-                        {sector.dates.map((date, dateIndex) => (
-                          <div
-                            className="border rounded p-3 mb-3"
-                            key={date.id ?? `${sectorIndex}-${dateIndex}`}
-                          >
-                            <div className="d-flex justify-content-between align-items-center mb-3">
-                              <strong>
-                                Travel Date #{dateIndex + 1}
-                              </strong>
-
-                              <label className="form-check-label small">
-                                <input
-                                  type="checkbox"
-                                  className="form-check-input me-1"
-                                  checked={date.is_active}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "is_active",
-                                      e.target.checked
-                                    )
-                                  }
-                                />
-                                Active
+                        <div className="card-body">
+                          <div className="row g-3 mb-3">
+                            <div className="col-md-6">
+                              <label className="form-label fw-semibold">
+                                Origin *
                               </label>
-                            </div>
 
-                            <div className="row g-3">
-                              <div className="col-md-4">
-                                <label className="form-label">
-                                  Departure Date *
-                                </label>
-
-                                <input
-                                  type="date"
-                                  className="form-control"
-                                  value={date.departure_date}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "departure_date",
-                                      e.target.value
-                                    )
-                                  }
-                                  required
-                                />
-                              </div>
-
-                              <div className="col-md-4">
-                                <label className="form-label">
-                                  Airline Name
-                                </label>
-
-                                <input
-                                  className="form-control"
-                                  value={date.airline_name ?? ""}
-                                  placeholder="Enter airline name later"
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "airline_name",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-4">
-                                <label className="form-label">
-                                  Flight Number
-                                </label>
-
-                                <input
-                                  className="form-control text-uppercase"
-                                  value={date.flight_number ?? ""}
-                                  placeholder="Enter flight number later"
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "flight_number",
-                                      e.target.value.toUpperCase()
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-3">
-                                <label className="form-label">Fare</label>
-
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="0.01"
-                                  className="form-control"
-                                  value={date.fare ?? ""}
-                                  placeholder="Enter fare later"
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "fare",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-3">
-                                <label className="form-label">Currency</label>
-
-                                <select
-                                  className="form-select"
-                                  value={date.currency}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "currency",
-                                      e.target.value
-                                    )
-                                  }
-                                >
-                                  <option value="BDT">BDT</option>
-                                  <option value="USD">USD</option>
-                                  <option value="EUR">EUR</option>
-                                  <option value="SAR">SAR</option>
-                                  <option value="AED">AED</option>
-                                </select>
-                              </div>
-
-                              <div className="col-md-3">
-                                <label className="form-label">
-                                  Flight Type
-                                </label>
-
-                                <select
-                                  className="form-select"
-                                  value={date.flight_type ?? ""}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "flight_type",
-                                      (e.target.value || null) as FlightType | null
-                                    )
-                                  }
-                                >
-                                  <option value="">Not set</option>
-                                  <option value="Morning">Morning</option>
-                                  <option value="Day">Day</option>
-                                  <option value="Evening">Evening</option>
-                                  <option value="Night">Night</option>
-                                </select>
-                              </div>
-
-                              <div className="col-md-3">
-                                <label className="form-label">
-                                  Connection Type
-                                </label>
-
-                                <select
-                                  className="form-select"
-                                  value={date.connection_type ?? ""}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "connection_type",
-                                      (e.target.value || null) as ConnectionType | null
-                                    )
-                                  }
-                                >
-                                  <option value="">Not set</option>
-                                  <option value="Direct">Direct</option>
-                                  <option value="Connecting">Connecting</option>
-                                </select>
-                              </div>
-
-                              <div className="col-md-3">
-                                <label className="form-label">
-                                  Transit Hours
-                                </label>
-
-                                <input
-                                  type="number"
-                                  min="0"
-                                  className="form-control"
-                                  value={date.transit_hours}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "transit_hours",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-3">
-                                <label className="form-label">
-                                  Transit Minutes
-                                </label>
-
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="59"
-                                  className="form-control"
-                                  value={date.transit_minutes}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "transit_minutes",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-2">
-                                <label className="form-label">Stops</label>
-
-                                <input
-                                  type="number"
-                                  min="0"
-                                  className="form-control"
-                                  value={date.stops}
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "stops",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-2">
-                                <label className="form-label">
-                                  Total Seats
-                                </label>
-
-                                <input
-                                  type="number"
-                                  min="0"
-                                  className="form-control"
-                                  value={date.total_seats ?? ""}
-                                  placeholder="Later"
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "total_seats",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              <div className="col-md-2">
-                                <label className="form-label">
-                                  Available Seats
-                                </label>
-
-                                <input
-                                  type="number"
-                                  min="0"
-                                  className="form-control"
-                                  value={date.available_seats ?? ""}
-                                  placeholder="Later"
-                                  onChange={(e) =>
-                                    updateDate(
-                                      sectorIndex,
-                                      dateIndex,
-                                      "available_seats",
-                                      e.target.value
-                                    )
-                                  }
-                                />
-                              </div>
-                            </div>
-
-                            <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
-                              <small className="text-muted">
-                                {date.airline_code
-                                  ? `Notice airline code: ${date.airline_code}`
-                                  : "Airline code: Not set"}
-                                {" · "}
-                                Transit: {date.transit_hours}h{" "}
-                                {date.transit_minutes}m
-                                {" · "}
-                                {date.notice_tag || "No M/N tag"}
-                                {" · "}
-                                {date.notice_food || "Food not specified"}
-                                {" · "}
-                                {date.connection_type || "Connection not set"}
-                                {" · "}
-                                {date.stops} stop(s)
-                              </small>
-
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-danger"
-                                onClick={() =>
-                                  removeDate(sectorIndex, dateIndex)
+                              <input
+                                className="form-control text-uppercase"
+                                maxLength={10}
+                                value={sector.origin}
+                                onChange={(e) =>
+                                  setForm((previous) => ({
+                                    ...previous,
+                                    sectors: previous.sectors.map(
+                                      (item, index) =>
+                                        index === sectorIndex
+                                          ? {
+                                              ...item,
+                                              origin:
+                                                e.target.value.toUpperCase(),
+                                            }
+                                          : item
+                                    ),
+                                  }))
                                 }
-                                disabled={sector.dates.length <= 1}
-                              >
-                                Remove Date
-                              </button>
+                                required
+                              />
+                            </div>
+
+                            <div className="col-md-6">
+                              <label className="form-label fw-semibold">
+                                Destination *
+                              </label>
+
+                              <input
+                                className="form-control text-uppercase"
+                                maxLength={10}
+                                value={sector.destination}
+                                onChange={(e) =>
+                                  setForm((previous) => ({
+                                    ...previous,
+                                    sectors: previous.sectors.map(
+                                      (item, index) =>
+                                        index === sectorIndex
+                                          ? {
+                                              ...item,
+                                              destination:
+                                                e.target.value.toUpperCase(),
+                                            }
+                                          : item
+                                    ),
+                                  }))
+                                }
+                                required
+                              />
                             </div>
                           </div>
-                        ))}
+
+                          <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                            <strong>
+                              {sector.origin || "Origin"} →{" "}
+                              {sector.destination || "Destination"}
+                            </strong>
+
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-primary"
+                              onClick={() =>
+                                addDate(sectorIndex)
+                              }
+                            >
+                              + Add Travel Date
+                            </button>
+                          </div>
+
+                          {sector.dates.map(
+                            (date, dateIndex) => (
+                              <div
+                                className="border rounded p-3 mb-3"
+                                key={
+                                  date.id ??
+                                  `${sectorIndex}-${dateIndex}`
+                                }
+                              >
+                                <div className="d-flex justify-content-between align-items-center mb-3">
+                                  <strong>
+                                    Travel Date #{dateIndex + 1}
+                                  </strong>
+
+                                  <label className="form-check-label small">
+                                    <input
+                                      type="checkbox"
+                                      className="form-check-input me-1"
+                                      checked={date.is_active}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "is_active",
+                                          e.target.checked
+                                        )
+                                      }
+                                    />
+                                    Active
+                                  </label>
+                                </div>
+
+                                <div className="row g-3">
+                                  <div className="col-md-4">
+                                    <label className="form-label">
+                                      Departure Date *
+                                    </label>
+
+                                    <input
+                                      type="date"
+                                      className="form-control"
+                                      value={date.departure_date}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "departure_date",
+                                          e.target.value
+                                        )
+                                      }
+                                      required
+                                    />
+                                  </div>
+
+                                  <div className="col-md-4">
+                                    <label className="form-label">
+                                      Airline Name
+                                    </label>
+
+                                    <input
+                                      className="form-control"
+                                      value={date.airline_name ?? ""}
+                                      placeholder="Enter airline name later"
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "airline_name",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-4">
+                                    <label className="form-label">
+                                      Flight Number
+                                    </label>
+
+                                    <input
+                                      className="form-control text-uppercase"
+                                      value={date.flight_number ?? ""}
+                                      placeholder="Enter flight number later"
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "flight_number",
+                                          e.target.value.toUpperCase()
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Fare
+                                    </label>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      className="form-control"
+                                      value={date.fare ?? ""}
+                                      placeholder="Enter fare later"
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "fare",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Currency
+                                    </label>
+
+                                    <select
+                                      className="form-select"
+                                      value={date.currency}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "currency",
+                                          e.target.value
+                                        )
+                                      }
+                                    >
+                                      <option value="BDT">BDT</option>
+                                      <option value="USD">USD</option>
+                                      <option value="EUR">EUR</option>
+                                      <option value="SAR">SAR</option>
+                                      <option value="AED">AED</option>
+                                    </select>
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Flight Type
+                                    </label>
+
+                                    <select
+                                      className="form-select"
+                                      value={date.flight_type ?? ""}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "flight_type",
+                                          (e.target.value ||
+                                            null) as FlightType | null
+                                        )
+                                      }
+                                    >
+                                      <option value="">
+                                        Not set
+                                      </option>
+                                      <option value="Morning">
+                                        Morning
+                                      </option>
+                                      <option value="Day">
+                                        Day
+                                      </option>
+                                      <option value="Evening">
+                                        Evening
+                                      </option>
+                                      <option value="Night">
+                                        Night
+                                      </option>
+                                    </select>
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Connection Type
+                                    </label>
+
+                                    <select
+                                      className="form-select"
+                                      value={date.connection_type ?? ""}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "connection_type",
+                                          (e.target.value ||
+                                            null) as ConnectionType | null
+                                        )
+                                      }
+                                    >
+                                      <option value="">
+                                        Not set
+                                      </option>
+                                      <option value="Direct">
+                                        Direct
+                                      </option>
+                                      <option value="Connecting">
+                                        Connecting
+                                      </option>
+                                    </select>
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Transit Hours
+                                    </label>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="form-control"
+                                      value={date.transit_hours}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "transit_hours",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Transit Minutes
+                                    </label>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      max="59"
+                                      className="form-control"
+                                      value={date.transit_minutes}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "transit_minutes",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-2">
+                                    <label className="form-label">
+                                      Stops
+                                    </label>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="form-control"
+                                      value={date.stops}
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "stops",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-2">
+                                    <label className="form-label">
+                                      Total Seats
+                                    </label>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="form-control"
+                                      value={date.total_seats ?? ""}
+                                      placeholder="Later"
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "total_seats",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+
+                                  <div className="col-md-2">
+                                    <label className="form-label">
+                                      Available Seats
+                                    </label>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      className="form-control"
+                                      value={date.available_seats ?? ""}
+                                      placeholder="Later"
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "available_seats",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+                                  <small className="text-muted">
+                                    {date.airline_code
+                                      ? `Notice airline code: ${date.airline_code}`
+                                      : "Airline code: Not set"}
+                                    {" · "}
+                                    Transit: {date.transit_hours}h{" "}
+                                    {date.transit_minutes}m
+                                    {" · "}
+                                    {date.notice_tag || "No M/N tag"}
+                                    {" · "}
+                                    {date.notice_food ||
+                                      "Food not specified"}
+                                    {" · "}
+                                    {date.connection_type ||
+                                      "Connection not set"}
+                                    {" · "}
+                                    {date.stops} stop(s)
+                                  </small>
+
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-danger"
+                                    onClick={() =>
+                                      removeDate(
+                                        sectorIndex,
+                                        dateIndex
+                                      )
+                                    }
+                                    disabled={
+                                      sector.dates.length <= 1
+                                    }
+                                  >
+                                    Remove Date
+                                  </button>
+                                </div>
+                              </div>
+                            )
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  )}
                 </>
               )}
 
@@ -1680,7 +2000,11 @@ export default function AdminGroupFaresPage() {
                   type="button"
                   className="btn btn-primary px-4"
                   onClick={saveDrafts}
-                  disabled={saving || !form.sectors.length}
+                  disabled={
+                    saving ||
+                    !form.sectors.length ||
+                    parseWarnings.length > 0
+                  }
                 >
                   {saving ? "Saving..." : "Save as Draft"}
                 </button>
@@ -1689,7 +2013,9 @@ export default function AdminGroupFaresPage() {
                   <button
                     type="submit"
                     className="btn btn-success px-4"
-                    disabled={saving}
+                    disabled={
+                      saving || parseWarnings.length > 0
+                    }
                   >
                     {saving ? "Saving..." : "Save Changes"}
                   </button>
@@ -1716,6 +2042,7 @@ export default function AdminGroupFaresPage() {
               <h5 className="fw-bold mb-1">
                 Existing Group Fare Offers
               </h5>
+
               <small className="text-muted">
                 Manage Draft, Published and Unpublished offers.
               </small>
@@ -1726,7 +2053,9 @@ export default function AdminGroupFaresPage() {
                 className="form-control"
                 placeholder="Search sector or notice..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) =>
+                  setSearch(e.target.value)
+                }
               />
 
               <button
@@ -1742,7 +2071,11 @@ export default function AdminGroupFaresPage() {
 
           {loading ? (
             <div className="text-center py-5">
-              <div className="spinner-border text-primary" role="status" />
+              <div
+                className="spinner-border text-primary"
+                role="status"
+              />
+
               <p className="text-muted mt-2 mb-0">
                 Loading offers...
               </p>
@@ -1760,7 +2093,9 @@ export default function AdminGroupFaresPage() {
                     <th>Travel Dates</th>
                     <th>Notice</th>
                     <th>Status</th>
-                    <th style={{ minWidth: 250 }}>Actions</th>
+                    <th style={{ minWidth: 250 }}>
+                      Actions
+                    </th>
                   </tr>
                 </thead>
 
@@ -1780,8 +2115,12 @@ export default function AdminGroupFaresPage() {
                           {dates.length ? (
                             <div className="d-flex flex-column gap-1">
                               {dates.map((date, index) => (
-                                <small key={date.id ?? index}>
-                                  {formatDate(date.departure_date)}
+                                <small
+                                  key={date.id ?? index}
+                                >
+                                  {formatDate(
+                                    date.departure_date
+                                  )}
                                 </small>
                               ))}
                             </div>
@@ -1796,7 +2135,9 @@ export default function AdminGroupFaresPage() {
                             style={{ maxWidth: 260 }}
                             title={offer.notice_text || ""}
                           >
-                            {offer.notice_text || offer.description || "-"}
+                            {offer.notice_text ||
+                              offer.description ||
+                              "-"}
                           </span>
                         </td>
 
@@ -1819,7 +2160,9 @@ export default function AdminGroupFaresPage() {
                             <button
                               type="button"
                               className="btn btn-sm btn-outline-primary"
-                              onClick={() => openEditForm(offer)}
+                              onClick={() =>
+                                openEditForm(offer)
+                              }
                             >
                               Edit
                             </button>
@@ -1829,7 +2172,10 @@ export default function AdminGroupFaresPage() {
                                 type="button"
                                 className="btn btn-sm btn-success"
                                 onClick={() =>
-                                  void changeStatus(offer, "published")
+                                  void changeStatus(
+                                    offer,
+                                    "published"
+                                  )
                                 }
                               >
                                 Publish
@@ -1839,7 +2185,10 @@ export default function AdminGroupFaresPage() {
                                 type="button"
                                 className="btn btn-sm btn-outline-secondary"
                                 onClick={() =>
-                                  void changeStatus(offer, "unpublished")
+                                  void changeStatus(
+                                    offer,
+                                    "unpublished"
+                                  )
                                 }
                               >
                                 Unpublish
@@ -1849,7 +2198,9 @@ export default function AdminGroupFaresPage() {
                             <button
                               type="button"
                               className="btn btn-sm btn-outline-danger"
-                              onClick={() => void deleteOffer(offer)}
+                              onClick={() =>
+                                void deleteOffer(offer)
+                              }
                             >
                               Delete
                             </button>
