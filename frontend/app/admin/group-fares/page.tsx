@@ -16,10 +16,10 @@ type GroupFareDate = {
   fare: string | number | null;
   currency: string;
   flight_type: FlightType | null;
-  transit_hours: number | string;
-  transit_minutes: number | string;
+  transit_hours: number | string | null;
+  transit_minutes: number | string | null;
   connection_type: ConnectionType | null;
-  stops: number | string;
+  stops: number | string | null;
   total_seats: number | string | null;
   available_seats: number | string | null;
   is_active: boolean;
@@ -94,17 +94,23 @@ const MONTHS: Record<string, number> = {
   DEC: 11,
 };
 
+const AIRLINE_NAMES: Record<string, string> = {
+  OV: "SalamAir",
+  FZ: "flydubai",
+  G9: "Air Arabia",
+};
+
 const emptyDate = (): ParsedDate => ({
   departure_date: "",
   airline_name: "",
-  flight_number: "",
+  flight_number: null,
   fare: "",
   currency: "BDT",
   flight_type: null,
-  transit_hours: 0,
-  transit_minutes: 0,
+  transit_hours: "",
+  transit_minutes: "",
   connection_type: null,
-  stops: 0,
+  stops: "",
   total_seats: null,
   available_seats: null,
   is_active: true,
@@ -163,23 +169,6 @@ function emptySector(
     dates: [emptyDate()],
   };
 }
-
-/**
- * Supported examples:
- *
- * DAC MCT OV 09,12 DEC
- * DAC SLL OV 04,10,16 DEC T-3.25
- * DAC DMM OV 09 DEC T-7
- * DAC RUH OV 07 & 08 DEC T-2/5
- * CGP MCT OV 14,16-28 DEC (M)
- * CGP DXB FZ 15 DEC with food
- *
- * Transit:
- * T-3.25 = 3 hours 25 minutes
- * T-2:30 = 2 hours 30 minutes
- * T-2/5  = 2 hours 5 minutes
- * T-3/6  = 3 hours 6 minutes
- */
 
 function parseNotice(
   notice: string,
@@ -272,19 +261,28 @@ function parseNotice(
       monthMatch.index + monthMatch[0].length
     );
 
+    const fareMatch = remaining.match(
+      /\bFARE\s*-\s*(\d+(?:\.\d{1,2})?)\b/i
+    );
+
+    const fare: number | "" = fareMatch
+      ? Number(fareMatch[1])
+      : "";
+
     const transitMatch = afterMonth.match(
       /\bT-(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\b/i
     );
 
-    const transitHours = transitMatch
+    const transitHours: number | "" = transitMatch
       ? Number(transitMatch[1])
-      : 0;
+      : "";
 
-    const transitMinutes = transitMatch?.[2]
-      ? Number(transitMatch[2])
-      : 0;
+    const transitMinutes: number | "" =
+      transitMatch?.[2]
+        ? Number(transitMatch[2])
+        : "";
 
-    if (transitMinutes > 59) {
+    if (Number(transitMinutes || 0) > 59) {
       warnings.push(`Invalid transit minutes: ${line}`);
       continue;
     }
@@ -350,15 +348,16 @@ function parseNotice(
       if (existing) {
         const sameEntry =
           existing.airline_code === airlineCode &&
-          Number(existing.transit_hours) === transitHours &&
-          Number(existing.transit_minutes) === transitMinutes &&
+          existing.fare === fare &&
+          existing.transit_hours === transitHours &&
+          existing.transit_minutes === transitMinutes &&
           existing.flight_type === flightType &&
           existing.notice_food === foodText;
 
         warnings.push(
           sameEntry
             ? `Duplicate date: ${origin}-${destination} on ${departureDate}.`
-            : `Conflicting entry: ${origin}-${destination} on ${departureDate}. The notice contains different airline, transit, flight type or food details.`
+            : `Conflicting entry: ${origin}-${destination} on ${departureDate}. The notice contains different details.`
         );
 
         continue;
@@ -368,8 +367,12 @@ function parseNotice(
         ...emptyDate(),
         departure_date: departureDate,
         airline_code: airlineCode,
+        airline_name: AIRLINE_NAMES[airlineCode] || "",
+        fare,
+        currency: "BDT",
         transit_hours: transitHours,
         transit_minutes: transitMinutes,
+        connection_type: transitMatch ? "Connecting" : null,
         flight_type: flightType,
         notice_food: foodText,
         notice_tag: flightTagMatch?.[0] || "",
@@ -413,14 +416,16 @@ function normalizeDate(
     ...date,
     departure_date: dateValue(date.departure_date),
     airline_name: date.airline_name ?? "",
-    flight_number: date.flight_number ?? "",
+    flight_number: null,
     fare: date.fare == null ? "" : String(date.fare),
     currency: date.currency || "BDT",
     flight_type: date.flight_type ?? null,
-    transit_hours: date.transit_hours ?? 0,
-    transit_minutes: date.transit_minutes ?? 0,
+    transit_hours:
+      date.transit_hours == null ? "" : date.transit_hours,
+    transit_minutes:
+      date.transit_minutes == null ? "" : date.transit_minutes,
     connection_type: date.connection_type ?? null,
-    stops: date.stops ?? 0,
+    stops: date.stops == null ? "" : date.stops,
     total_seats:
       date.total_seats == null
         ? null
@@ -439,59 +444,6 @@ function validateDateForPublish(
 ): string | null {
   if (!date.departure_date) {
     return `Departure Date ${index + 1}: departure date is required.`;
-  }
-
-  if (!date.airline_name?.trim()) {
-    return `Departure Date ${index + 1}: airline name is required.`;
-  }
-
-  if (!date.flight_number?.trim()) {
-    return `Departure Date ${index + 1}: flight number is required.`;
-  }
-
-  if (date.fare === "" || date.fare === null) {
-    return `Departure Date ${index + 1}: fare is required.`;
-  }
-
-  const fare = Number(date.fare);
-
-  if (!Number.isFinite(fare) || fare < 0) {
-    return `Departure Date ${index + 1}: enter a valid fare.`;
-  }
-
-  if (!date.flight_type) {
-    return `Departure Date ${index + 1}: flight type is required.`;
-  }
-
-  if (!date.connection_type) {
-    return `Departure Date ${index + 1}: connection type is required.`;
-  }
-
-  if (
-    date.total_seats === "" ||
-    date.total_seats === null
-  ) {
-    return `Departure Date ${index + 1}: total seats are required.`;
-  }
-
-  if (
-    date.available_seats === "" ||
-    date.available_seats === null
-  ) {
-    return `Departure Date ${index + 1}: available seats are required.`;
-  }
-
-  const total = Number(date.total_seats);
-  const available = Number(date.available_seats);
-
-  if (
-    !Number.isInteger(total) ||
-    !Number.isInteger(available) ||
-    total < 0 ||
-    available < 0 ||
-    available > total
-  ) {
-    return `Departure Date ${index + 1}: check the seat inventory.`;
   }
 
   return null;
@@ -798,28 +750,50 @@ export default function AdminGroupFaresPage() {
       ...(date.id ? { id: date.id } : {}),
       departure_date: date.departure_date,
       airline_name: date.airline_name?.trim() || null,
-      flight_number:
-        date.flight_number?.trim().toUpperCase() || null,
+
+      // Flight Number UI থেকে সরানো হয়েছে।
+      // Database column অক্ষত থাকবে।
+      flight_number: null,
+
       fare:
         date.fare === "" || date.fare === null
           ? null
           : Number(date.fare),
+
       currency: (date.currency || "BDT").toUpperCase(),
       flight_type: date.flight_type || null,
-      transit_hours: Number(date.transit_hours || 0),
-      transit_minutes: Number(date.transit_minutes || 0),
+
+      transit_hours:
+        date.transit_hours === "" ||
+        date.transit_hours === null
+          ? null
+          : Number(date.transit_hours),
+
+      transit_minutes:
+        date.transit_minutes === "" ||
+        date.transit_minutes === null
+          ? null
+          : Number(date.transit_minutes),
+
       connection_type: date.connection_type || null,
-      stops: Number(date.stops || 0),
+
+      stops:
+        date.stops === "" || date.stops === null
+          ? null
+          : Number(date.stops),
+
       total_seats:
         date.total_seats === "" ||
         date.total_seats === null
           ? null
           : Number(date.total_seats),
+
       available_seats:
         date.available_seats === "" ||
         date.available_seats === null
           ? null
           : Number(date.available_seats),
+
       is_active: date.is_active,
     };
   }
@@ -936,9 +910,7 @@ export default function AdminGroupFaresPage() {
         savedSectors.push(sectorName);
       }
 
-      alert(
-        "Group Fare Draft(s) saved successfully."
-      );
+      alert("Group Fare Draft(s) saved successfully.");
 
       resetForm();
       await loadOffers();
@@ -1138,17 +1110,8 @@ export default function AdminGroupFaresPage() {
             return;
           }
         }
-      } else if (
-        !offer.airline_name ||
-        !offer.departure_date ||
-        offer.fare == null ||
-        offer.total_seats == null ||
-        offer.available_seats == null
-      ) {
-        alert(
-          "Please complete all required fare details before publishing."
-        );
-
+      } else if (!offer.departure_date) {
+        alert("At least one departure date is required.");
         openEditForm(offer);
         return;
       }
@@ -1348,7 +1311,7 @@ export default function AdminGroupFaresPage() {
                     className="form-control"
                     rows={5}
                     placeholder={
-                      "DAC MCT OV 09,12 DEC\nDAC SLL OV 04,10,16 DEC T-3.25"
+                      "DAC MCT OV 09,12 DEC FARE-37000\nDAC SLL OV 04,10,16 DEC T-3.25"
                     }
                     value={form.notice_text}
                     onChange={(e) =>
@@ -1360,8 +1323,7 @@ export default function AdminGroupFaresPage() {
                   />
 
                   <small className="text-muted">
-                    Paste your group fare notice. Each supported sector
-                    will be grouped separately.
+                    Paste your group fare notice. Airline codes and FARE values will be detected automatically.
                   </small>
                 </div>
 
@@ -1518,8 +1480,7 @@ export default function AdminGroupFaresPage() {
                       </h5>
 
                       <small className="text-muted">
-                        Add fare and flight details separately for each date.
-                        Blank fare fields are allowed in Draft.
+                        Only Departure Date is required. Other details can remain blank.
                       </small>
                     </div>
 
@@ -1708,26 +1669,6 @@ export default function AdminGroupFaresPage() {
 
                                   <div className="col-md-4">
                                     <label className="form-label">
-                                      Flight Number
-                                    </label>
-
-                                    <input
-                                      className="form-control text-uppercase"
-                                      value={date.flight_number ?? ""}
-                                      placeholder="Enter flight number later"
-                                      onChange={(e) =>
-                                        updateDate(
-                                          sectorIndex,
-                                          dateIndex,
-                                          "flight_number",
-                                          e.target.value.toUpperCase()
-                                        )
-                                      }
-                                    />
-                                  </div>
-
-                                  <div className="col-md-3">
-                                    <label className="form-label">
                                       Fare
                                     </label>
 
@@ -1849,7 +1790,7 @@ export default function AdminGroupFaresPage() {
                                       type="number"
                                       min="0"
                                       className="form-control"
-                                      value={date.transit_hours}
+                                      value={date.transit_hours ?? ""}
                                       onChange={(e) =>
                                         updateDate(
                                           sectorIndex,
@@ -1871,7 +1812,7 @@ export default function AdminGroupFaresPage() {
                                       min="0"
                                       max="59"
                                       className="form-control"
-                                      value={date.transit_minutes}
+                                      value={date.transit_minutes ?? ""}
                                       onChange={(e) =>
                                         updateDate(
                                           sectorIndex,
@@ -1892,7 +1833,7 @@ export default function AdminGroupFaresPage() {
                                       type="number"
                                       min="0"
                                       className="form-control"
-                                      value={date.stops}
+                                      value={date.stops ?? ""}
                                       onChange={(e) =>
                                         updateDate(
                                           sectorIndex,
@@ -1951,12 +1892,18 @@ export default function AdminGroupFaresPage() {
 
                                 <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
                                   <small className="text-muted">
-                                    {date.airline_code
-                                      ? `Notice airline code: ${date.airline_code}`
-                                      : "Airline code: Not set"}
+                                    Airline code:{" "}
+                                    {date.airline_code || "Not set"}
                                     {" · "}
-                                    Transit: {date.transit_hours}h{" "}
-                                    {date.transit_minutes}m
+                                    Transit:{" "}
+                                    {date.transit_hours === "" ||
+                                    date.transit_hours === null
+                                      ? "Not set"
+                                      : `${date.transit_hours}h`}
+                                    {date.transit_minutes === "" ||
+                                    date.transit_minutes === null
+                                      ? ""
+                                      : ` ${date.transit_minutes}m`}
                                     {" · "}
                                     {date.notice_tag || "No M/N tag"}
                                     {" · "}
@@ -1966,7 +1913,10 @@ export default function AdminGroupFaresPage() {
                                     {date.connection_type ||
                                       "Connection not set"}
                                     {" · "}
-                                    {date.stops} stop(s)
+                                    {date.stops === "" ||
+                                    date.stops === null
+                                      ? "Stops not set"
+                                      : `${date.stops} stop(s)`}
                                   </small>
 
                                   <button
