@@ -4,11 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import API from "../../../services/api";
 
+type PosterType = "homepage" | "group_offer";
+
 type HomepagePoster = {
   id: number;
   title?: string | null;
   subtitle?: string | null;
   description?: string | null;
+  poster_type: PosterType;
   image_url: string;
   cloudinary_public_id?: string | null;
   is_active: boolean;
@@ -28,6 +31,7 @@ type PosterForm = {
   title: string;
   subtitle: string;
   description: string;
+  poster_type: PosterType;
   is_active: boolean;
   sort_order: string;
 };
@@ -36,6 +40,7 @@ const emptyForm: PosterForm = {
   title: "",
   subtitle: "",
   description: "",
+  poster_type: "homepage",
   is_active: true,
   sort_order: "0",
 };
@@ -59,6 +64,10 @@ export default function AdminHomepagePostersPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+
+  const [selectedType, setSelectedType] = useState<
+    "all" | PosterType
+  >("all");
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -97,7 +106,7 @@ export default function AdminHomepagePostersPage() {
 
       if (!res.ok || !data.success) {
         throw new Error(
-          getErrorMessage(data, "Failed to load homepage posters.")
+          getErrorMessage(data, "Failed to load posters.")
         );
       }
 
@@ -146,7 +155,11 @@ export default function AdminHomepagePostersPage() {
   }
 
   function openAddForm() {
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      poster_type:
+        selectedType === "all" ? "homepage" : selectedType,
+    });
     setEditingId(null);
     setImageFile(null);
     setPreviewUrl("");
@@ -160,6 +173,7 @@ export default function AdminHomepagePostersPage() {
       title: poster.title || "",
       subtitle: poster.subtitle || "",
       description: poster.description || "",
+      poster_type: poster.poster_type || "homepage",
       is_active: poster.is_active,
       sort_order: String(poster.sort_order ?? 0),
     });
@@ -222,6 +236,7 @@ export default function AdminHomepagePostersPage() {
     payload.append("title", form.title.trim());
     payload.append("subtitle", form.subtitle.trim());
     payload.append("description", form.description.trim());
+    payload.append("poster_type", form.poster_type);
     payload.append("is_active", form.is_active ? "1" : "0");
     payload.append("sort_order", String(sortOrder));
 
@@ -255,11 +270,11 @@ export default function AdminHomepagePostersPage() {
 
       if (!res.ok || !data.success) {
         throw new Error(
-          getErrorMessage(data, "Could not save homepage poster.")
+          getErrorMessage(data, "Could not save poster.")
         );
       }
 
-      alert(data.message || "Homepage poster saved successfully.");
+      alert(data.message || "Poster saved successfully.");
 
       resetForm();
       await loadPosters();
@@ -323,7 +338,16 @@ export default function AdminHomepagePostersPage() {
   }
 
   async function deletePoster(poster: HomepagePoster) {
-    if (!confirm("Are you sure you want to delete this homepage poster?")) {
+    const typeName =
+      poster.poster_type === "group_offer"
+        ? "Group Offer popup"
+        : "Homepage slider";
+
+    if (
+      !confirm(
+        `Are you sure you want to delete this ${typeName} poster?`
+      )
+    ) {
       return;
     }
 
@@ -371,20 +395,33 @@ export default function AdminHomepagePostersPage() {
   const filteredPosters = posters.filter((poster) => {
     const keyword = search.toLowerCase();
 
-    return (
+    const matchesType =
+      selectedType === "all" ||
+      poster.poster_type === selectedType;
+
+    const matchesSearch =
       (poster.title || "").toLowerCase().includes(keyword) ||
       (poster.subtitle || "").toLowerCase().includes(keyword) ||
-      (poster.description || "").toLowerCase().includes(keyword)
-    );
+      (poster.description || "").toLowerCase().includes(keyword);
+
+    return matchesType && matchesSearch;
   });
+
+  const homepageCount = posters.filter(
+    (poster) => poster.poster_type === "homepage"
+  ).length;
+
+  const groupOfferCount = posters.filter(
+    (poster) => poster.poster_type === "group_offer"
+  ).length;
 
   return (
     <div className="container-fluid py-4">
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
         <div>
-          <h2 className="fw-bold mb-1">Homepage Poster Management</h2>
+          <h2 className="fw-bold mb-1">Poster Management</h2>
           <p className="text-muted mb-0">
-            Upload, edit, replace, publish and remove homepage slider posters.
+            Manage Homepage Slider and Group Offer Popup images.
           </p>
         </div>
 
@@ -413,12 +450,51 @@ export default function AdminHomepagePostersPage() {
         </div>
       )}
 
+      <div className="row g-3 mb-4">
+        <div className="col-md-4">
+          <div className="card border-0 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small">
+                All Posters
+              </div>
+              <h3 className="fw-bold mb-0">{posters.length}</h3>
+            </div>
+          </div>
+        </div>
+
+        <div className="col-md-4">
+          <div className="card border-0 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small">
+                Homepage Slider
+              </div>
+              <h3 className="fw-bold text-primary mb-0">
+                {homepageCount}
+              </h3>
+            </div>
+          </div>
+        </div>
+
+        <div className="col-md-4">
+          <div className="card border-0 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small">
+                Group Offer Popup
+              </div>
+              <h3 className="fw-bold text-success mb-0">
+                {groupOfferCount}
+              </h3>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {showForm && (
         <div className="card shadow-sm border-0 mb-4">
           <div className="card-body p-4">
             <div className="d-flex justify-content-between align-items-center mb-4">
               <h5 className="fw-bold mb-0">
-                {editingId ? "Edit Homepage Poster" : "Upload New Poster"}
+                {editingId ? "Edit Poster" : "Upload New Poster"}
               </h5>
 
               <button
@@ -433,6 +509,34 @@ export default function AdminHomepagePostersPage() {
 
             <form onSubmit={savePoster}>
               <div className="row g-3">
+                <div className="col-md-6">
+                  <label className="form-label fw-semibold">
+                    Poster Type *
+                  </label>
+
+                  <select
+                    className="form-select"
+                    value={form.poster_type}
+                    onChange={(e) =>
+                      updateField(
+                        "poster_type",
+                        e.target.value as PosterType
+                      )
+                    }
+                  >
+                    <option value="homepage">
+                      Homepage Slider
+                    </option>
+                    <option value="group_offer">
+                      Group Offer Popup
+                    </option>
+                  </select>
+
+                  <small className="text-muted">
+                    Select where this image will appear.
+                  </small>
+                </div>
+
                 <div className="col-md-6">
                   <label className="form-label fw-semibold">
                     Poster Title
@@ -597,10 +701,10 @@ export default function AdminHomepagePostersPage() {
         <div className="card-body p-4">
           <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
             <h5 className="fw-bold mb-0">
-              Homepage Posters ({posters.length})
+              Poster List ({filteredPosters.length})
             </h5>
 
-            <div className="d-flex gap-2">
+            <div className="d-flex gap-2 flex-wrap">
               <input
                 type="search"
                 className="form-control"
@@ -620,18 +724,56 @@ export default function AdminHomepagePostersPage() {
             </div>
           </div>
 
+          <div className="d-flex gap-2 flex-wrap mb-4">
+            <button
+              type="button"
+              className={`btn ${
+                selectedType === "all"
+                  ? "btn-primary"
+                  : "btn-outline-primary"
+              }`}
+              onClick={() => setSelectedType("all")}
+            >
+              All ({posters.length})
+            </button>
+
+            <button
+              type="button"
+              className={`btn ${
+                selectedType === "homepage"
+                  ? "btn-primary"
+                  : "btn-outline-primary"
+              }`}
+              onClick={() => setSelectedType("homepage")}
+            >
+              Homepage Slider ({homepageCount})
+            </button>
+
+            <button
+              type="button"
+              className={`btn ${
+                selectedType === "group_offer"
+                  ? "btn-success"
+                  : "btn-outline-success"
+              }`}
+              onClick={() => setSelectedType("group_offer")}
+            >
+              Group Offer Popup ({groupOfferCount})
+            </button>
+          </div>
+
           {loading ? (
             <div className="text-center py-5">
               <div className="spinner-border text-primary" role="status" />
               <p className="text-muted mt-2 mb-0">
-                Loading homepage posters...
+                Loading posters...
               </p>
             </div>
           ) : filteredPosters.length === 0 ? (
             <div className="alert alert-info mb-0">
               {posters.length === 0
-                ? "No posters found. Click Add New Poster to upload your first homepage poster."
-                : "No posters match your search."}
+                ? "No posters found. Click Add New Poster to upload your first poster."
+                : "No posters match your selected filter or search."}
             </div>
           ) : (
             <div className="table-responsive">
@@ -640,6 +782,7 @@ export default function AdminHomepagePostersPage() {
                   <tr>
                     <th>Poster</th>
                     <th>Title / Subtitle</th>
+                    <th>Type</th>
                     <th>Order</th>
                     <th>Status</th>
                     <th className="text-end">Actions</th>
@@ -653,7 +796,7 @@ export default function AdminHomepagePostersPage() {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={poster.image_url}
-                          alt={poster.title || "Homepage poster"}
+                          alt={poster.title || "Poster"}
                           className="rounded border"
                           style={{
                             width: "150px",
@@ -671,6 +814,20 @@ export default function AdminHomepagePostersPage() {
                         <small className="text-muted">
                           {poster.subtitle || "No subtitle"}
                         </small>
+                      </td>
+
+                      <td>
+                        <span
+                          className={`badge ${
+                            poster.poster_type === "group_offer"
+                              ? "bg-success"
+                              : "bg-primary"
+                          }`}
+                        >
+                          {poster.poster_type === "group_offer"
+                            ? "GROUP OFFER"
+                            : "HOMEPAGE"}
+                        </span>
                       </td>
 
                       <td>{poster.sort_order}</td>
