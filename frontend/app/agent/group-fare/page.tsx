@@ -13,27 +13,27 @@ import API from "../../../services/api";
 type GroupFareDate = {
   id: number;
   departure_date: string;
-  airline_name: string;
-  flight_number: string;
-  fare: number | string;
-  currency: string;
-  flight_type: string;
-  transit_hours: number;
-  transit_minutes: number;
-  connection_type: string;
-  stops: number;
+  airline_name?: string | null;
+  flight_number?: string | null;
+  fare?: number | string | null;
+  currency?: string | null;
+  flight_type?: string | null;
+  transit_hours?: number | null;
+  transit_minutes?: number | null;
+  connection_type?: string | null;
+  stops?: number | null;
   is_active: boolean;
 };
 
 type GroupFareOffer = {
   id: number;
-  airline_name: string;
+  airline_name?: string | null;
   origin: string;
   destination: string;
   departure_date: string;
   return_date?: string | null;
-  fare: number | string;
-  currency: string;
+  fare?: number | string | null;
+  currency?: string | null;
   notice_text?: string | null;
   description?: string | null;
   terms_conditions?: string | null;
@@ -59,7 +59,6 @@ type GroupFareRequest = {
 
   departure_date_snapshot?: string | null;
   airline_name_snapshot?: string | null;
-  flight_number_snapshot?: string | null;
   fare_snapshot?: number | string | null;
   currency_snapshot?: string | null;
   flight_type_snapshot?: string | null;
@@ -236,7 +235,7 @@ export default function AgentGroupFarePage() {
     fare?: number | string | null,
     currency?: string | null
   ) => {
-    if (fare === undefined || fare === null) return "-";
+    if (fare === undefined || fare === null || String(fare).trim() === "") return "Not set";
 
     const amount = Number(fare);
 
@@ -249,7 +248,8 @@ export default function AgentGroupFarePage() {
     hours?: number | null,
     minutes?: number | null
   ) => {
-    return `${Number(hours || 0)}h ${Number(minutes || 0)}m`;
+    if (hours == null && minutes == null) return "Not set";
+    return `${Number(hours ?? 0)}h ${Number(minutes ?? 0)}m`;
   };
 
   const statusClass = (status: string) => {
@@ -675,28 +675,35 @@ export default function AgentGroupFarePage() {
                                   </div>
 
                                   <div className="small text-muted">
-                                    Flight: {date.flight_number}
+                                    Airline: {date.airline_name || "Not set"}
                                   </div>
 
-                                  <div className="small text-muted">
-                                    {date.flight_type} Flight
-                                  </div>
+                                  {date.flight_type && (
+                                    <div className="small text-muted">
+                                      Flight: {date.flight_type}
+                                    </div>
+                                  )}
 
-                                  <div className="small text-muted">
-                                    {date.connection_type}
-                                    {date.connection_type.toLowerCase() ===
-                                    "connecting"
-                                      ? ` · ${date.stops} stop(s)`
-                                      : ""}
-                                  </div>
+                                  {date.connection_type && (
+                                    <div className="small text-muted">
+                                      {date.connection_type}
+                                      {date.connection_type.toLowerCase() === "connecting" &&
+                                      date.stops != null
+                                        ? ` · ${date.stops} stop(s)`
+                                        : ""}
+                                    </div>
+                                  )}
 
-                                  <div className="small text-muted">
-                                    Transit:{" "}
-                                    {formatDuration(
-                                      date.transit_hours,
-                                      date.transit_minutes
-                                    )}
-                                  </div>
+                                  {(date.transit_hours != null ||
+                                    date.transit_minutes != null) && (
+                                    <div className="small text-muted">
+                                      Transit:{" "}
+                                      {formatDuration(
+                                        date.transit_hours,
+                                        date.transit_minutes
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
 
                                 <h5 className="fw-bold text-primary mt-2 mb-0">
@@ -807,7 +814,6 @@ export default function AgentGroupFarePage() {
                       {selectedOffer.dates?.map((date) => (
                         <option key={date.id} value={date.id}>
                           {formatDate(date.departure_date)} |{" "}
-                          {date.airline_name} | {date.flight_number} |{" "}
                           {formatFare(date.fare, date.currency)}
                         </option>
                       ))}
@@ -844,31 +850,38 @@ export default function AgentGroupFarePage() {
                     </div>
 
                     <div>
-                      <strong>Flight Number:</strong>{" "}
-                      {selectedDate.flight_number}
+                      <strong>Airline:</strong>{" "}
+                      {selectedDate.airline_name || "Not set"}
                     </div>
 
-                    <div>
-                      <strong>Flight Type:</strong>{" "}
-                      {selectedDate.flight_type}
-                    </div>
+                    {selectedDate.flight_type && (
+                      <div>
+                        <strong>Flight Type:</strong>{" "}
+                        {selectedDate.flight_type}
+                      </div>
+                    )}
 
-                    <div>
-                      <strong>Connection:</strong>{" "}
-                      {selectedDate.connection_type}
-                      {selectedDate.connection_type.toLowerCase() ===
-                      "connecting"
-                        ? ` (${selectedDate.stops} stop(s))`
-                        : ""}
-                    </div>
+                    {selectedDate.connection_type && (
+                      <div>
+                        <strong>Connection:</strong>{" "}
+                        {selectedDate.connection_type}
+                        {selectedDate.connection_type.toLowerCase() === "connecting" &&
+                        selectedDate.stops != null
+                          ? ` (${selectedDate.stops} stop(s))`
+                          : ""}
+                      </div>
+                    )}
 
-                    <div>
-                      <strong>Transit Duration:</strong>{" "}
-                      {formatDuration(
-                        selectedDate.transit_hours,
-                        selectedDate.transit_minutes
-                      )}
-                    </div>
+                    {(selectedDate.transit_hours != null ||
+                      selectedDate.transit_minutes != null) && (
+                      <div>
+                        <strong>Transit Duration:</strong>{" "}
+                        {formatDuration(
+                          selectedDate.transit_hours,
+                          selectedDate.transit_minutes
+                        )}
+                      </div>
+                    )}
 
                     <div>
                       <strong>Fare:</strong>{" "}
@@ -1090,7 +1103,6 @@ export default function AgentGroupFarePage() {
                       <th>Request ID</th>
                       <th>Airline / Sector</th>
                       <th>Departure</th>
-                      <th>Flight</th>
                       <th>Fare</th>
                       <th>Passengers</th>
                       <th>Passenger Names</th>
@@ -1113,11 +1125,6 @@ export default function AgentGroupFarePage() {
                         request.offerDate?.airline_name ||
                         request.offer_date?.airline_name ||
                         request.offer?.airline_name;
-
-                      const flightNumber =
-                        request.flight_number_snapshot ||
-                        request.offerDate?.flight_number ||
-                        request.offer_date?.flight_number;
 
                       const fare =
                         request.fare_snapshot ??
@@ -1146,8 +1153,6 @@ export default function AgentGroupFarePage() {
                           </td>
 
                           <td>{formatDate(departure)}</td>
-
-                          <td>{flightNumber || "-"}</td>
 
                           <td>
                             {fare !== null && fare !== undefined
