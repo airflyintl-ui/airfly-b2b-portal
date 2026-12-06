@@ -12,6 +12,7 @@ type HomepagePoster = {
   subtitle?: string | null;
   description?: string | null;
   poster_type: PosterType;
+  link_url?: string | null;
   image_url: string;
   cloudinary_public_id?: string | null;
   is_active: boolean;
@@ -32,6 +33,7 @@ type PosterForm = {
   subtitle: string;
   description: string;
   poster_type: PosterType;
+  link_url: string;
   is_active: boolean;
   sort_order: string;
 };
@@ -41,6 +43,7 @@ const emptyForm: PosterForm = {
   subtitle: "",
   description: "",
   poster_type: "homepage",
+  link_url: "",
   is_active: true,
   sort_order: "0",
 };
@@ -174,6 +177,7 @@ export default function AdminHomepagePostersPage() {
       subtitle: poster.subtitle || "",
       description: poster.description || "",
       poster_type: poster.poster_type || "homepage",
+      link_url: poster.link_url || "",
       is_active: poster.is_active,
       sort_order: String(poster.sort_order ?? 0),
     });
@@ -237,6 +241,7 @@ export default function AdminHomepagePostersPage() {
     payload.append("subtitle", form.subtitle.trim());
     payload.append("description", form.description.trim());
     payload.append("poster_type", form.poster_type);
+    payload.append("link_url", form.link_url.trim());
     payload.append("is_active", form.is_active ? "1" : "0");
     payload.append("sort_order", String(sortOrder));
 
@@ -580,6 +585,25 @@ export default function AdminHomepagePostersPage() {
                     }
                     placeholder="Poster description..."
                   />
+                </div>
+
+                <div className="col-12">
+                  <label className="form-label fw-semibold">
+                    Poster Link URL
+                  </label>
+                  <input
+                    type="url"
+                    className="form-control"
+                    value={form.link_url}
+                    onChange={(e) =>
+                      updateField("link_url", e.target.value)
+                    }
+                    maxLength={2048}
+                    placeholder="https://example.com/offer"
+                  />
+                  <small className="text-muted">
+                    Optional. When provided, clicking this poster will open the link in a new tab.
+                  </small>
                 </div>
 
                 <div className="col-md-4">
