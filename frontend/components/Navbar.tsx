@@ -18,7 +18,6 @@ type PosterApiResponse = {
   posters?: GroupOfferPoster[];
 };
 
-
 function getSafeExternalUrl(value?: string | null): string | null {
   if (!value) return null;
 
@@ -28,7 +27,7 @@ function getSafeExternalUrl(value?: string | null): string | null {
       return parsed.href;
     }
   } catch {
-    // Ignore invalid URLs and render the poster as non-clickable.
+    // Ignore invalid URLs.
   }
 
   return null;
@@ -43,6 +42,16 @@ export default function Navbar() {
 
   const closeMenu = () => setMenuOpen(false);
 
+  // Automatically open Group Offers when URL contains ?group-offers=1
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get("group-offers") === "1") {
+      setGroupOfferOpen(true);
+    }
+  }, []);
+
+  // Load Group Offer posters whenever popup opens
   useEffect(() => {
     if (!groupOfferOpen) return;
 
@@ -92,6 +101,7 @@ export default function Navbar() {
     return () => controller.abort();
   }, [groupOfferOpen]);
 
+  // Close popup with Escape key
   useEffect(() => {
     if (!groupOfferOpen) return;
 
@@ -405,33 +415,47 @@ export default function Navbar() {
                 const posterLink = getSafeExternalUrl(poster.link_url);
 
                 return (
-                <div
-                  key={poster.id}
-                  style={{
-                    marginBottom: "22px",
-                    textAlign: "center",
-                  }}
-                >
-                  {poster.title && (
-                    <h3 style={{ color: "#102a43" }}>
-                      {poster.title}
-                    </h3>
-                  )}
+                  <div
+                    key={poster.id}
+                    style={{
+                      marginBottom: "22px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {poster.title && (
+                      <h3 style={{ color: "#102a43" }}>
+                        {poster.title}
+                      </h3>
+                    )}
 
-                  {poster.subtitle && (
-                    <p style={{ color: "#627d98" }}>
-                      {poster.subtitle}
-                    </p>
-                  )}
+                    {poster.subtitle && (
+                      <p style={{ color: "#627d98" }}>
+                        {poster.subtitle}
+                      </p>
+                    )}
 
-                  {posterLink ? (
-                    <a
-                      href={posterLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Open ${poster.title || "Group Offer"} link`}
-                      style={{ display: "block", cursor: "pointer" }}
-                    >
+                    {posterLink ? (
+                      <a
+                        href={posterLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${poster.title || "Group Offer"} link`}
+                        style={{ display: "block", cursor: "pointer" }}
+                      >
+                        <img
+                          src={poster.image_url}
+                          alt={poster.title || "Airfly Group Offer"}
+                          style={{
+                            display: "block",
+                            width: "100%",
+                            maxHeight: "650px",
+                            objectFit: "contain",
+                            borderRadius: "8px",
+                            margin: "0 auto",
+                          }}
+                        />
+                      </a>
+                    ) : (
                       <img
                         src={poster.image_url}
                         alt={poster.title || "Airfly Group Offer"}
@@ -444,34 +468,20 @@ export default function Navbar() {
                           margin: "0 auto",
                         }}
                       />
-                    </a>
-                  ) : (
-                    <img
-                      src={poster.image_url}
-                      alt={poster.title || "Airfly Group Offer"}
-                      style={{
-                        display: "block",
-                        width: "100%",
-                        maxHeight: "650px",
-                        objectFit: "contain",
-                        borderRadius: "8px",
-                        margin: "0 auto",
-                      }}
-                    />
-                  )}
+                    )}
 
-                  {poster.description && (
-                    <p
-                      style={{
-                        color: "#334e68",
-                        marginTop: "12px",
-                        whiteSpace: "pre-wrap",
-                      }}
-                    >
-                      {poster.description}
-                    </p>
-                  )}
-                </div>
+                    {poster.description && (
+                      <p
+                        style={{
+                          color: "#334e68",
+                          marginTop: "12px",
+                          whiteSpace: "pre-wrap",
+                        }}
+                      >
+                        {poster.description}
+                      </p>
+                    )}
+                  </div>
                 );
               })}
           </div>
