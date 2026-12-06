@@ -10,12 +10,29 @@ type GroupOfferPoster = {
   subtitle?: string | null;
   description?: string | null;
   image_url: string;
+  link_url?: string | null;
 };
 
 type PosterApiResponse = {
   success: boolean;
   posters?: GroupOfferPoster[];
 };
+
+
+function getSafeExternalUrl(value?: string | null): string | null {
+  if (!value) return null;
+
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Ignore invalid URLs and render the poster as non-clickable.
+  }
+
+  return null;
+}
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -384,7 +401,10 @@ export default function Navbar() {
 
             {!loading &&
               !error &&
-              posters.map((poster) => (
+              posters.map((poster) => {
+                const posterLink = getSafeExternalUrl(poster.link_url);
+
+                return (
                 <div
                   key={poster.id}
                   style={{
@@ -404,18 +424,41 @@ export default function Navbar() {
                     </p>
                   )}
 
-                  <img
-                    src={poster.image_url}
-                    alt={poster.title || "Airfly Group Offer"}
-                    style={{
-                      display: "block",
-                      width: "100%",
-                      maxHeight: "650px",
-                      objectFit: "contain",
-                      borderRadius: "8px",
-                      margin: "0 auto",
-                    }}
-                  />
+                  {posterLink ? (
+                    <a
+                      href={posterLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open ${poster.title || "Group Offer"} link`}
+                      style={{ display: "block", cursor: "pointer" }}
+                    >
+                      <img
+                        src={poster.image_url}
+                        alt={poster.title || "Airfly Group Offer"}
+                        style={{
+                          display: "block",
+                          width: "100%",
+                          maxHeight: "650px",
+                          objectFit: "contain",
+                          borderRadius: "8px",
+                          margin: "0 auto",
+                        }}
+                      />
+                    </a>
+                  ) : (
+                    <img
+                      src={poster.image_url}
+                      alt={poster.title || "Airfly Group Offer"}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        maxHeight: "650px",
+                        objectFit: "contain",
+                        borderRadius: "8px",
+                        margin: "0 auto",
+                      }}
+                    />
+                  )}
 
                   {poster.description && (
                     <p
@@ -429,7 +472,8 @@ export default function Navbar() {
                     </p>
                   )}
                 </div>
-              ))}
+                );
+              })}
           </div>
         </div>
       )}
