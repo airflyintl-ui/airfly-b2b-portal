@@ -54,6 +54,9 @@ type GroupFareOffer = {
 type SectorForm = {
   origin: string;
   destination: string;
+  // Original notice lines belonging only to this sector.
+  // Keep the user's spelling, punctuation and line order unchanged.
+  notice_lines: string[];
   dates: ParsedDate[];
 };
 
@@ -196,6 +199,7 @@ function emptySector(
   return {
     origin,
     destination,
+    notice_lines: [],
     dates: [emptyDate()],
   };
 }
@@ -207,12 +211,16 @@ function parseNotice(
   const grouped = new Map<string, SectorForm>();
   const warnings: string[] = [];
 
+  // Keep original source lines separately from the uppercase parser text.
+  // This lets each saved offer show only its own lines, exactly as entered.
   const lines = notice
     .split(/\r?\n/)
-    .map((line) => line.trim().toUpperCase())
+    .map((line) => line.trim())
     .filter(Boolean);
 
-  for (const line of lines) {
+  for (const rawLine of lines) {
+    const line = rawLine.toUpperCase();
+
     if (/^FROM\s+[A-Z\s]+$/.test(line)) continue;
 
     let origin = "";
@@ -370,11 +378,19 @@ function parseNotice(
 
     const key = `${origin}-${destination}`;
     if (!grouped.has(key)) {
-      grouped.set(key, { origin, destination, dates: [] });
+      grouped.set(key, {
+        origin,
+        destination,
+        notice_lines: [],
+        dates: [],
+      });
     }
 
     const sector = grouped.get(key);
     if (!sector) continue;
+
+    // One source line is stored once under its exact Origin-Destination sector.
+    sector.notice_lines.push(rawLine);
 
     for (const day of days) {
       const date = new Date(Date.UTC(year, month, day));
@@ -439,6 +455,64 @@ function parseNotice(
       .filter((sector) => sector.dates.length > 0),
     warnings,
   };
+}
+
+function extractSectorNoticeLines(
+  notice: string,
+  origin: string,
+  destination: string
+): string[] {
+  const wantedOrigin = origin.trim().toUpperCase();
+  const wantedDestination = destination.trim().toUpperCase();
+
+  const allLines = notice
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const matchingLines = allLines.filter((rawLine) => {
+    const line = rawLine.toUpperCase();
+
+    // Hyphen format: FZ-CGP-DXB-08/10/14DEC.33500
+    const hyphenHeader = line.match(
+      /^([A-Z0-9]{2,3})-([A-Z]{3})-([A-Z]{3})[-.]/
+    );
+
+    // Airline-first format: OV CGP MCT 12,14 DEC M 37,000
+    const airlineFirstHeader = line.match(
+      /^([A-Z0-9]{2,3})\s+([A-Z]{3})\s+([A-Z]{3})\s+/
+    );
+
+    // Existing format: CGP MCT OV 09,12 DEC FARE-37000
+    const legacyHeader = line.match(
+      /^([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+/
+    );
+
+    const lineOrigin = hyphenHeader
+      ? hyphenHeader[2]
+      : airlineFirstHeader
+        ? airlineFirstHeader[2]
+        : legacyHeader
+          ? legacyHeader[1]
+          : "";
+
+    const lineDestination = hyphenHeader
+      ? hyphenHeader[3]
+      : airlineFirstHeader
+        ? airlineFirstHeader[3]
+        : legacyHeader
+          ? legacyHeader[2]
+          : "";
+
+    return (
+      lineOrigin === wantedOrigin &&
+      lineDestination === wantedDestination
+    );
+  });
+
+  // For manually written/nonstandard notices, keep the original text
+  // instead of silently deleting it.
+  return matchingLines.length ? matchingLines : allLines;
 }
 
 function makeDateFromLegacy(
@@ -768,11 +842,16 @@ export default function AdminGroupFaresPage() {
         ? offer.dates.map(normalizeDate)
         : [makeDateFromLegacy(offer)];
 
+    const sectorNoticeLines = extractSectorNoticeLines(
+      offer.notice_text || offer.description || "",
+      offer.origin || "",
+      offer.destination || ""
+    );
+
     setEditingId(offer.id);
 
     setForm({
-      notice_text:
-        offer.notice_text || offer.description || "",
+      notice_text: sectorNoticeLines.join("\n"),
       year: String(
         dates[0]?.departure_date
           ? dates[0].departure_date.slice(0, 4)
@@ -786,6 +865,7 @@ export default function AdminGroupFaresPage() {
         {
           origin: offer.origin || "",
           destination: offer.destination || "",
+          notice_lines: sectorNoticeLines,
           dates,
         },
       ],
@@ -916,7 +996,7 @@ export default function AdminGroupFaresPage() {
         const payload = {
           origin: sector.origin.trim().toUpperCase(),
           destination: sector.destination.trim().toUpperCase(),
-          notice_text: form.notice_text,
+          notice_text: sector.notice_lines.join("\n"),
           return_date: form.return_date || null,
           description: form.description,
           terms_conditions: form.terms_conditions,
@@ -1060,7 +1140,7 @@ export default function AdminGroupFaresPage() {
     const payload = {
       origin: sector.origin.trim().toUpperCase(),
       destination: sector.destination.trim().toUpperCase(),
-      notice_text: form.notice_text,
+      notice_text: sector.notice_lines.join("\n"),
       return_date: form.return_date || null,
       description: form.description,
       terms_conditions: form.terms_conditions,
@@ -2172,13 +2252,21 @@ export default function AdminGroupFaresPage() {
 
                         <td>
                           <span
-                            className="d-inline-block text-truncate"
-                            style={{ maxWidth: 260 }}
-                            title={offer.notice_text || ""}
+                            className="d-inline-block"
+                            style={{
+                              maxWidth: 320,
+                              maxHeight: 130,
+                              overflowY: "auto",
+                              whiteSpace: "pre-line",
+                              verticalAlign: "top",
+                            }}
+                            title={offer.notice_text || offer.description || ""}
                           >
-                            {offer.notice_text ||
-                              offer.description ||
-                              "-"}
+                            {extractSectorNoticeLines(
+                              offer.notice_text || offer.description || "",
+                              offer.origin,
+                              offer.destination
+                            ).join("\n") || "-"}
                           </span>
                         </td>
 
