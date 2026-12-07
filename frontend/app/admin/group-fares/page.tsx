@@ -1222,6 +1222,13 @@ export default function AdminGroupFaresPage() {
 
     if (status === "published") {
       const dates = offer.dates || [];
+      const uniqueTravelDates = Array.from(
+  new Set(
+    dates
+      .map((date) => dateValue(date.departure_date))
+      .filter(Boolean)
+  )
+).sort();
 
       if (dates.length) {
         const activeDates = dates.filter(
@@ -2233,15 +2240,17 @@ export default function AdminGroupFaresPage() {
                         </td>
 
                         <td>
-                          {dates.length ? (
-                            <div className="d-flex flex-column gap-1">
-                              {dates.map((date, index) => (
-                                <small
-                                  key={date.id ?? index}
-                                >
-                                  {formatDate(
-                                    date.departure_date
-                                  )}
+                          {dates.length ? ({uniqueTravelDates.length ? (
+                          <div className="d-flex flex-column gap-1">
+                           {uniqueTravelDates.map((date) => (
+                            <small key={date}>
+                             {formatDate(date)}
+                              </small>
+                            ))}
+                            </div>
+                            ) : (
+                             formatDate(offer.departure_date)
+                            )}
                                 </small>
                               ))}
                             </div>
