@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import API from "../../../services/api";
 
 type FareStatus = "draft" | "published" | "unpublished";
-type FlightType = "Morning" | "Day" | "Evening" | "Night";
+type FlightType = "Morning" | "Day" | "Evening" | "Night" | "Morning/Night";
 type ConnectionType = "Direct" | "Connecting";
 
 type GroupFareDate = {
@@ -16,6 +16,7 @@ type GroupFareDate = {
   fare: string | number | null;
   currency: string;
   flight_type: FlightType | null;
+  meal_info?: string | null;
   transit_hours: number | string | null;
   transit_minutes: number | string | null;
   connection_type: ConnectionType | null;
@@ -96,6 +97,7 @@ const MONTHS: Record<string, number> = {
 
 const AIRLINE_NAMES: Record<string, string> = {
   OV: "SalamAir",
+  WY: "Oman Air",
   FZ: "flydubai",
   G9: "Air Arabia",
 };
@@ -107,6 +109,7 @@ const emptyDate = (): ParsedDate => ({
   fare: "",
   currency: "BDT",
   flight_type: null,
+  meal_info: null,
   transit_hours: "",
   transit_minutes: "",
   connection_type: null,
@@ -125,6 +128,33 @@ const emptyForm: OfferForm = {
   status: "draft",
   sectors: [],
 };
+
+async function readApiResponse(
+  response: Response,
+  fallback: string
+): Promise<ApiResponse> {
+  const raw = await response.text();
+
+  if (!raw.trim()) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(raw) as ApiResponse;
+  } catch {
+    const readable = raw
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 240);
+
+    throw new Error(
+      `${fallback} Server returned a non-JSON response (HTTP ${response.status}).${
+        readable ? ` Response: ${readable}` : ""
+      }`
+    );
+  }
+}
 
 function getErrorMessage(
   data: ApiResponse,
@@ -183,26 +213,51 @@ function parseNotice(
     .filter(Boolean);
 
   for (const line of lines) {
-    if (/^FROM\s+[A-Z\s]+$/.test(line)) {
-      continue;
-    }
+    if (/^FROM\s+[A-Z\s]+$/.test(line)) continue;
 
-    const header = line.match(
+    let origin = "";
+    let destination = "";
+    let airlineCode = "";
+    let remaining = "";
+
+    // Hyphen/dot format: FZ-CGP-DXB-08/10/14DEC.33500
+    // Also accepts FZ-CGP-KWI.08/12/15DEC.42000
+    const hyphenHeader = line.match(
+      /^([A-Z0-9]{2,3})-([A-Z]{3})-([A-Z]{3})[-.](.+)$/i
+    );
+
+    // Airline-first format: OV CGP MCT 12,14 DEC M 37,000
+    const airlineFirstHeader = line.match(
+      /^([A-Z0-9]{2,3})\s+([A-Z]{3})\s+([A-Z]{3})\s+(.+)$/i
+    );
+
+    // Existing format: CGP MCT OV 12,14 DEC FARE-37000
+    const legacyHeader = line.match(
       /^([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+(.+)$/i
     );
 
-    if (!header) {
+    if (hyphenHeader) {
+      airlineCode = hyphenHeader[1];
+      origin = hyphenHeader[2];
+      destination = hyphenHeader[3];
+      remaining = hyphenHeader[4];
+    } else if (airlineFirstHeader) {
+      airlineCode = airlineFirstHeader[1];
+      origin = airlineFirstHeader[2];
+      destination = airlineFirstHeader[3];
+      remaining = airlineFirstHeader[4];
+    } else if (legacyHeader) {
+      origin = legacyHeader[1];
+      destination = legacyHeader[2];
+      airlineCode = legacyHeader[3];
+      remaining = legacyHeader[4];
+    } else {
       warnings.push(`Unsupported notice line: ${line}`);
       continue;
     }
 
-    const origin = header[1];
-    const destination = header[2];
-    const airlineCode = header[3];
-    const remaining = header[4];
-
     const monthMatch = remaining.match(
-      /\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/i
+      /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/i
     );
 
     if (!monthMatch || monthMatch.index === undefined) {
@@ -210,35 +265,26 @@ function parseNotice(
       continue;
     }
 
-    const month = MONTHS[monthMatch[1]];
-
+    const month = MONTHS[monthMatch[1].toUpperCase()];
     if (month === undefined) {
       warnings.push(`Unsupported month: ${line}`);
       continue;
     }
 
+    // The day list is before the month. Commas, slashes and ranges are valid.
     const dayText = remaining.slice(0, monthMatch.index);
-
     const dayMatches = Array.from(
-      dayText.matchAll(
-        /(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g
-      )
+      dayText.matchAll(/(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g)
     );
-
     const days: number[] = [];
 
     for (const dayMatch of dayMatches) {
       const startDay = Number(dayMatch[1]);
-
-      const endDay = dayMatch[2]
-        ? Number(dayMatch[2])
-        : startDay;
+      const endDay = dayMatch[2] ? Number(dayMatch[2]) : startDay;
 
       if (
-        startDay < 1 ||
-        startDay > 31 ||
-        endDay < 1 ||
-        endDay > 31 ||
+        startDay < 1 || startDay > 31 ||
+        endDay < 1 || endDay > 31 ||
         endDay < startDay
       ) {
         warnings.push(`Invalid date range: ${line}`);
@@ -246,9 +292,7 @@ function parseNotice(
       }
 
       for (let day = startDay; day <= endDay; day++) {
-        if (!days.includes(day)) {
-          days.push(day);
-        }
+        if (!days.includes(day)) days.push(day);
       }
     }
 
@@ -257,73 +301,83 @@ function parseNotice(
       continue;
     }
 
-    const afterMonth = remaining.slice(
+    let afterMonth = remaining.slice(
       monthMatch.index + monthMatch[0].length
     );
 
-    const fareMatch = remaining.match(
-      /\bFARE\s*-\s*(\d+(?:\.\d{1,2})?)\b/i
+    // Accept FARE-37000, 37,000, .42000 and 42000.
+    const fareMatch = afterMonth.match(
+      /(?:\bFARE\s*-\s*|\s+|(?<!\d)\.)([\d,]+(?:\.\d{1,2})?)\s*$/i
     );
-
     const fare: number | "" = fareMatch
-      ? Number(fareMatch[1])
+      ? Number(fareMatch[1].replace(/,/g, ""))
       : "";
 
-    const transitMatch = afterMonth.match(
-      /\bT-(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\b/i
-    );
+    if (fareMatch && !Number.isFinite(fare)) {
+      warnings.push(`Invalid fare: ${line}`);
+      continue;
+    }
 
+    if (fareMatch && fareMatch.index !== undefined) {
+      afterMonth = afterMonth.slice(0, fareMatch.index);
+    }
+
+    // T-04H and (T-02) are hours; legacy T-3.25 means 3h 25m.
+    const transitMatch = afterMonth.match(
+      /\bT\s*-\s*(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\s*H?\b/i
+    );
     const transitHours: number | "" = transitMatch
       ? Number(transitMatch[1])
       : "";
-
-    const transitMinutes: number | "" =
-      transitMatch?.[2]
-        ? Number(transitMatch[2])
-        : "";
+    const transitMinutes: number | "" = transitMatch?.[2]
+      ? Number(transitMatch[2])
+      : "";
 
     if (Number(transitMinutes || 0) > 59) {
       warnings.push(`Invalid transit minutes: ${line}`);
       continue;
     }
 
-    const flightTagMatch = afterMonth.match(/\(([MN])\)/i);
+    const flightTagMatch = afterMonth.match(
+      /(?:^|[\s(])(M\s*\/\s*N|M|N|E|D)(?=$|[\s)])/i
+    );
+    const flightCode = flightTagMatch?.[1]
+      ?.replace(/\s+/g, "")
+      .toUpperCase();
 
     let flightType: FlightType | null = null;
-
-    if (flightTagMatch?.[1] === "M") {
-      flightType = "Morning";
-    } else if (flightTagMatch?.[1] === "N") {
-      flightType = "Night";
-    }
+    if (flightCode === "M") flightType = "Morning";
+    else if (flightCode === "N") flightType = "Night";
+    else if (flightCode === "M/N") flightType = "Morning/Night";
+    else if (flightCode === "E") flightType = "Evening";
+    else if (flightCode === "D") flightType = "Day";
 
     let foodText = "";
-
     if (/\b2\s*FOOD\b/i.test(afterMonth)) {
-      foodText = "2 food";
+      foodText = "2 FOOD";
     } else if (/\bWITH\s+FOOD\b/i.test(afterMonth)) {
-      foodText = "With food";
+      foodText = "WITH FOOD";
     } else if (/\bFOOD\b/i.test(afterMonth)) {
-      foodText = "Food";
+      foodText = "FOOD";
     }
 
-    const key = `${origin}-${destination}`;
+    const direct = /\bDIRECT\b/i.test(afterMonth);
+    const connectionType: ConnectionType | null = direct
+      ? "Direct"
+      : transitMatch
+        ? "Connecting"
+        : null;
 
+    const key = `${origin}-${destination}`;
     if (!grouped.has(key)) {
-      grouped.set(key, {
-        origin,
-        destination,
-        dates: [],
-      });
+      grouped.set(key, { origin, destination, dates: [] });
     }
 
     const sector = grouped.get(key);
-
     if (!sector) continue;
 
     for (const day of days) {
       const date = new Date(Date.UTC(year, month, day));
-
       if (
         date.getUTCFullYear() !== year ||
         date.getUTCMonth() !== month ||
@@ -341,41 +395,35 @@ function parseNotice(
         String(day).padStart(2, "0"),
       ].join("-");
 
-      const existing = sector.dates.find(
-        (item) => item.departure_date === departureDate
+      // Multiple flights on the same sector/date are allowed. Only suppress
+      // an exactly repeated row; different airlines/times/fares are retained.
+      const exactDuplicate = sector.dates.some((item) =>
+        item.departure_date === departureDate &&
+        item.airline_code === airlineCode &&
+        Number(item.fare || 0) === Number(fare || 0) &&
+        item.transit_hours === transitHours &&
+        item.transit_minutes === transitMinutes &&
+        item.flight_type === flightType &&
+        item.connection_type === connectionType &&
+        (item.meal_info || item.notice_food || "") === foodText
       );
-
-      if (existing) {
-        const sameEntry =
-          existing.airline_code === airlineCode &&
-          existing.fare === fare &&
-          existing.transit_hours === transitHours &&
-          existing.transit_minutes === transitMinutes &&
-          existing.flight_type === flightType &&
-          existing.notice_food === foodText;
-
-        warnings.push(
-          sameEntry
-            ? `Duplicate date: ${origin}-${destination} on ${departureDate}.`
-            : `Conflicting entry: ${origin}-${destination} on ${departureDate}. The notice contains different details.`
-        );
-
-        continue;
-      }
+      if (exactDuplicate) continue;
 
       sector.dates.push({
         ...emptyDate(),
         departure_date: departureDate,
         airline_code: airlineCode,
-        airline_name: AIRLINE_NAMES[airlineCode] || "",
+        airline_name: AIRLINE_NAMES[airlineCode] || airlineCode,
         fare,
         currency: "BDT",
         transit_hours: transitHours,
         transit_minutes: transitMinutes,
-        connection_type: transitMatch ? "Connecting" : null,
+        connection_type: connectionType,
         flight_type: flightType,
+        meal_info: foodText || null,
         notice_food: foodText,
-        notice_tag: flightTagMatch?.[0] || "",
+        notice_tag: flightCode || "",
+        stops: direct ? 0 : "",
       });
     }
   }
@@ -389,7 +437,6 @@ function parseNotice(
         ),
       }))
       .filter((sector) => sector.dates.length > 0),
-
     warnings,
   };
 }
@@ -420,6 +467,8 @@ function normalizeDate(
     fare: date.fare == null ? "" : String(date.fare),
     currency: date.currency || "BDT",
     flight_type: date.flight_type ?? null,
+    meal_info: date.meal_info ?? null,
+    notice_food: date.meal_info ?? "",
     transit_hours:
       date.transit_hours == null ? "" : date.transit_hours,
     transit_minutes:
@@ -516,7 +565,10 @@ export default function AdminGroupFaresPage() {
         cache: "no-store",
       });
 
-      const data: ApiResponse = await response.json();
+      const data: ApiResponse = await readApiResponse(
+        response,
+        "The server could not complete this request."
+      );
 
       if (
         response.status === 401 ||
@@ -762,6 +814,10 @@ export default function AdminGroupFaresPage() {
 
       currency: (date.currency || "BDT").toUpperCase(),
       flight_type: date.flight_type || null,
+      meal_info:
+        date.meal_info == null
+          ? date.notice_food || null
+          : date.meal_info.trim() || null,
 
       transit_hours:
         date.transit_hours === "" ||
@@ -887,7 +943,10 @@ export default function AdminGroupFaresPage() {
           }
         );
 
-        const data: ApiResponse = await response.json();
+        const data: ApiResponse = await readApiResponse(
+        response,
+        "The server could not complete this request."
+      );
 
         if (
           response.status === 401 ||
@@ -1028,7 +1087,10 @@ export default function AdminGroupFaresPage() {
         }
       );
 
-      const data: ApiResponse = await response.json();
+      const data: ApiResponse = await readApiResponse(
+        response,
+        "The server could not complete this request."
+      );
 
       if (
         response.status === 401 ||
@@ -1131,7 +1193,10 @@ export default function AdminGroupFaresPage() {
         }
       );
 
-      const data: ApiResponse = await response.json();
+      const data: ApiResponse = await readApiResponse(
+        response,
+        "The server could not complete this request."
+      );
 
       if (
         response.status === 401 ||
@@ -1191,7 +1256,10 @@ export default function AdminGroupFaresPage() {
         }
       );
 
-      const data: ApiResponse = await response.json();
+      const data: ApiResponse = await readApiResponse(
+        response,
+        "The server could not complete this request."
+      );
 
       if (
         response.status === 401 ||
@@ -1311,7 +1379,7 @@ export default function AdminGroupFaresPage() {
                     className="form-control"
                     rows={5}
                     placeholder={
-                      "DAC MCT OV 09,12 DEC FARE-37000\nDAC SLL OV 04,10,16 DEC T-3.25"
+                      "DAC MCT OV 09,12 DEC FARE-37000\nOV CGP MCT 12,14 DEC M 37,000\nFZ-CGP-DOH-08/10/13DEC. (T-02) FOOD.42000"
                     }
                     value={form.notice_text}
                     onChange={(e) =>
@@ -1323,7 +1391,7 @@ export default function AdminGroupFaresPage() {
                   />
 
                   <small className="text-muted">
-                    Paste your group fare notice. Airline codes and FARE values will be detected automatically.
+                    Supported: old format (DAC MCT OV), airline-first (OV CGP MCT), and hyphen format (FZ-CGP-DOH). Dates, fares, M/N, Direct, transit and FOOD are detected automatically.
                   </small>
                 </div>
 
@@ -1748,7 +1816,30 @@ export default function AdminGroupFaresPage() {
                                       <option value="Night">
                                         Night
                                       </option>
+                                      <option value="Morning/Night">
+                                        Morning / Night
+                                      </option>
                                     </select>
+                                  </div>
+
+                                  <div className="col-md-3">
+                                    <label className="form-label">
+                                      Meal / Food
+                                    </label>
+
+                                    <input
+                                      className="form-control"
+                                      value={date.meal_info ?? date.notice_food ?? ""}
+                                      placeholder="e.g. FOOD"
+                                      onChange={(e) =>
+                                        updateDate(
+                                          sectorIndex,
+                                          dateIndex,
+                                          "meal_info",
+                                          e.target.value
+                                        )
+                                      }
+                                    />
                                   </div>
 
                                   <div className="col-md-3">
@@ -1907,7 +1998,7 @@ export default function AdminGroupFaresPage() {
                                     {" · "}
                                     {date.notice_tag || "No M/N tag"}
                                     {" · "}
-                                    {date.notice_food ||
+                                    {date.notice_food || date.meal_info ||
                                       "Food not specified"}
                                     {" · "}
                                     {date.connection_type ||
