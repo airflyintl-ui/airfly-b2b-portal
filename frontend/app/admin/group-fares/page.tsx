@@ -1222,13 +1222,6 @@ export default function AdminGroupFaresPage() {
 
     if (status === "published") {
       const dates = offer.dates || [];
-      const uniqueTravelDates = Array.from(
-  new Set(
-    dates
-      .map((date) => dateValue(date.departure_date))
-      .filter(Boolean)
-  )
-).sort();
 
       if (dates.length) {
         const activeDates = dates.filter(
@@ -2230,6 +2223,13 @@ export default function AdminGroupFaresPage() {
                 <tbody>
                   {filteredOffers.map((offer) => {
                     const dates = offer.dates || [];
+                    const uniqueTravelDates: string[] = Array.from(
+                      new Set<string>(
+                        dates
+                          .map((date): string => dateValue(date.departure_date))
+                          .filter((date: string) => date.length > 0)
+                      )
+                    ).sort();
 
                     return (
                       <tr key={offer.id}>
@@ -2240,17 +2240,11 @@ export default function AdminGroupFaresPage() {
                         </td>
 
                         <td>
-                          {dates.length ? ({uniqueTravelDates.length ? (
-                          <div className="d-flex flex-column gap-1">
-                           {uniqueTravelDates.map((date) => (
-                            <small key={date}>
-                             {formatDate(date)}
-                              </small>
-                            ))}
-                            </div>
-                            ) : (
-                             formatDate(offer.departure_date)
-                            )}
+                          {uniqueTravelDates.length ? (
+                            <div className="d-flex flex-column gap-1">
+                              {uniqueTravelDates.map((date) => (
+                                <small key={date}>
+                                  {formatDate(date)}
                                 </small>
                               ))}
                             </div>
