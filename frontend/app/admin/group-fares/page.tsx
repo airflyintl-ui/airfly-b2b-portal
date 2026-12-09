@@ -610,6 +610,8 @@ export default function AdminGroupFaresPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [selectedOfferIds, setSelectedOfferIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -1366,6 +1368,145 @@ export default function AdminGroupFaresPage() {
           ? err.message
           : "Delete failed."
       );
+    }
+  }
+
+  async function runBulkAction(
+    action: "published" | "unpublished" | "delete"
+  ) {
+    const targets = filteredOffers.filter((offer) =>
+      selectedOfferIds.includes(offer.id)
+    );
+
+    if (!targets.length) {
+      alert("Please select at least one offer.");
+      return;
+    }
+
+    if (action === "published") {
+      for (const offer of targets) {
+        const dates = offer.dates || [];
+        if (dates.length) {
+          const activeDates = dates.filter((date) => date.is_active);
+          if (!activeDates.length) {
+            alert(
+              `${offer.origin}-${offer.destination}: at least one active departure date is required.`
+            );
+            return;
+          }
+
+          for (let index = 0; index < activeDates.length; index++) {
+            const message = validateDateForPublish(
+              normalizeDate(activeDates[index]),
+              index
+            );
+            if (message) {
+              alert(`${offer.origin}-${offer.destination}: ${message}`);
+              return;
+            }
+          }
+        } else if (!offer.departure_date) {
+          alert(
+            `${offer.origin}-${offer.destination}: at least one departure date is required.`
+          );
+          return;
+        }
+      }
+    }
+
+    const actionLabel =
+      action === "published"
+        ? "publish"
+        : action === "unpublished"
+          ? "unpublish"
+          : "delete";
+
+    const confirmed = confirm(
+      `Are you sure you want to ${actionLabel} ${targets.length} selected Group Fare offer(s)?`
+    );
+    if (!confirmed) return;
+
+    const token = localStorage.getItem("admin_token");
+    if (!token) {
+      router.push("/admin/login");
+      return;
+    }
+
+    let succeeded = 0;
+    const failures: string[] = [];
+
+    try {
+      setBulkBusy(true);
+      setError("");
+
+      for (const offer of targets) {
+        try {
+          const response = await fetch(
+            `${API}/admin/group-fares/${offer.id}`,
+            {
+              method: action === "delete" ? "DELETE" : "PUT",
+              headers: {
+                Accept: "application/json",
+                Authorization: `Bearer ${token}`,
+                ...(action === "delete"
+                  ? {}
+                  : { "Content-Type": "application/json" }),
+              },
+              ...(action === "delete"
+                ? {}
+                : { body: JSON.stringify({ status: action }) }),
+            }
+          );
+
+          const data: ApiResponse = await readApiResponse(
+            response,
+            "The server could not complete this request."
+          );
+
+          if (response.status === 401 || response.status === 403) {
+            router.push("/admin/login");
+            return;
+          }
+
+          if (!response.ok || !data.success) {
+            throw new Error(
+              getErrorMessage(
+                data,
+                `Could not ${actionLabel} ${offer.origin}-${offer.destination}.`
+              )
+            );
+          }
+
+          succeeded++;
+        } catch (err: unknown) {
+          failures.push(
+            `${offer.origin}-${offer.destination} (ID ${offer.id}): ${
+              err instanceof Error ? err.message : "Request failed"
+            }`
+          );
+        }
+      }
+
+      setSelectedOfferIds([]);
+      await loadOffers();
+
+      if (failures.length) {
+        alert(
+          `${succeeded} offer(s) ${actionLabel}ed successfully.\n\nFailed: ${failures.length}\n${failures.join("\n")}`
+        );
+      } else {
+        alert(
+          `${succeeded} selected offer(s) ${
+            action === "published"
+              ? "published"
+              : action === "unpublished"
+                ? "unpublished"
+                : "deleted"
+          } successfully.`
+        );
+      }
+    } finally {
+      setBulkBusy(false);
     }
   }
 
@@ -2190,6 +2331,86 @@ export default function AdminGroupFaresPage() {
             </div>
           </div>
 
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3 p-3 bg-light rounded">
+            <label className="form-check-label d-flex align-items-center gap-2 fw-semibold">
+              <input
+                type="checkbox"
+                className="form-check-input mt-0"
+                checked={
+                  filteredOffers.length > 0 &&
+                  filteredOffers.every((offer) =>
+                    selectedOfferIds.includes(offer.id)
+                  )
+                }
+                onChange={(e) => {
+                  const visibleIds = filteredOffers.map((offer) => offer.id);
+                  setSelectedOfferIds((previous) =>
+                    e.target.checked
+                      ? Array.from(new Set([...previous, ...visibleIds]))
+                      : previous.filter((id) => !visibleIds.includes(id))
+                  );
+                }}
+                disabled={loading || filteredOffers.length === 0 || bulkBusy}
+              />
+              Select All ({filteredOffers.length})
+            </label>
+
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              <small className="text-muted">
+                {filteredOffers.filter((offer) =>
+                  selectedOfferIds.includes(offer.id)
+                ).length} selected
+              </small>
+              <button
+                type="button"
+                className="btn btn-sm btn-success"
+                onClick={() => void runBulkAction("published")}
+                disabled={
+                  bulkBusy ||
+                  !filteredOffers.some((offer) =>
+                    selectedOfferIds.includes(offer.id)
+                  )
+                }
+              >
+                {bulkBusy ? "Processing..." : "Publish Selected"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                onClick={() => void runBulkAction("unpublished")}
+                disabled={
+                  bulkBusy ||
+                  !filteredOffers.some((offer) =>
+                    selectedOfferIds.includes(offer.id)
+                  )
+                }
+              >
+                Unpublish Selected
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-danger"
+                onClick={() => void runBulkAction("delete")}
+                disabled={
+                  bulkBusy ||
+                  !filteredOffers.some((offer) =>
+                    selectedOfferIds.includes(offer.id)
+                  )
+                }
+              >
+                Delete Selected
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-link"
+                onClick={() => setSelectedOfferIds([])}
+                disabled={bulkBusy || selectedOfferIds.length === 0}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
           {loading ? (
             <div className="text-center py-5">
               <div
@@ -2210,6 +2431,9 @@ export default function AdminGroupFaresPage() {
               <table className="table table-hover align-middle">
                 <thead className="table-light">
                   <tr>
+                    <th style={{ width: 48 }}>
+                      <span className="visually-hidden">Select</span>
+                    </th>
                     <th>Sector</th>
                     <th>Travel Dates</th>
                     <th>Notice</th>
@@ -2233,6 +2457,22 @@ export default function AdminGroupFaresPage() {
 
                     return (
                       <tr key={offer.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            aria-label={`Select ${offer.origin}-${offer.destination}`}
+                            checked={selectedOfferIds.includes(offer.id)}
+                            onChange={(e) =>
+                              setSelectedOfferIds((previous) =>
+                                e.target.checked
+                                  ? [...previous, offer.id]
+                                  : previous.filter((id) => id !== offer.id)
+                              )
+                            }
+                            disabled={bulkBusy}
+                          />
+                        </td>
                         <td>
                           <strong>
                             {offer.origin} → {offer.destination}
