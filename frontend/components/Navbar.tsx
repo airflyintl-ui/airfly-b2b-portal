@@ -42,7 +42,6 @@ export default function Navbar() {
 
   const closeMenu = () => setMenuOpen(false);
 
-  // Automatically open Group Offers when URL contains ?group-offers=1
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
 
@@ -51,7 +50,6 @@ export default function Navbar() {
     }
   }, []);
 
-  // Load Group Offer posters whenever popup opens
   useEffect(() => {
     if (!groupOfferOpen) return;
 
@@ -62,17 +60,14 @@ export default function Navbar() {
       setError("");
 
       try {
-        const response = await fetch(
-          `${API}/public/group-offer-posters`,
-          {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-            },
-            cache: "no-store",
-            signal: controller.signal,
-          }
-        );
+        const response = await fetch(`${API}/public/group-offer-posters`, {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        });
 
         if (!response.ok) {
           throw new Error("Unable to load Group Offer posters.");
@@ -101,7 +96,6 @@ export default function Navbar() {
     return () => controller.abort();
   }, [groupOfferOpen]);
 
-  // Close popup with Escape key
   useEffect(() => {
     if (!groupOfferOpen) return;
 
@@ -136,6 +130,18 @@ export default function Navbar() {
     fontWeight: 800,
     cursor: "pointer",
     whiteSpace: "nowrap",
+  };
+
+  const adminButtonStyle: React.CSSProperties = {
+    background: "#198754",
+    color: "#ffffff",
+    padding: "11px 17px",
+    borderRadius: "6px",
+    fontSize: "14px",
+    fontWeight: 800,
+    textDecoration: "none",
+    whiteSpace: "nowrap",
+    border: "1px solid rgba(255,255,255,0.3)",
   };
 
   return (
@@ -237,19 +243,11 @@ export default function Navbar() {
               Home
             </Link>
 
-            <Link
-              href="/#flight-search"
-              onClick={closeMenu}
-              style={linkStyle}
-            >
+            <Link href="/#flight-search" onClick={closeMenu} style={linkStyle}>
               Flights
             </Link>
 
-            <Link
-              href="/group-fare"
-              onClick={closeMenu}
-              style={linkStyle}
-            >
+            <Link href="/group-fare" onClick={closeMenu} style={linkStyle}>
               Group Fare
             </Link>
 
@@ -287,6 +285,14 @@ export default function Navbar() {
               }}
             >
               Agent Login →
+            </Link>
+
+            <Link
+              href="/admin/login"
+              onClick={closeMenu}
+              style={adminButtonStyle}
+            >
+              Admin Login →
             </Link>
           </div>
         </div>
@@ -423,15 +429,11 @@ export default function Navbar() {
                     }}
                   >
                     {poster.title && (
-                      <h3 style={{ color: "#102a43" }}>
-                        {poster.title}
-                      </h3>
+                      <h3 style={{ color: "#102a43" }}>{poster.title}</h3>
                     )}
 
                     {poster.subtitle && (
-                      <p style={{ color: "#627d98" }}>
-                        {poster.subtitle}
-                      </p>
+                      <p style={{ color: "#627d98" }}>{poster.subtitle}</p>
                     )}
 
                     {posterLink ? (
