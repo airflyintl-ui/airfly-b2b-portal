@@ -418,24 +418,42 @@ function parseNotice(
         ? "Connecting"
         : null;
 
-    for (const day of days) {
-      const date = new Date(Date.UTC(year, month, day));
-      if (
-        date.getUTCFullYear() !== year ||
-        date.getUTCMonth() !== month ||
-        date.getUTCDate() !== day
-      ) {
-        warnings.push(
-          `Invalid calendar date skipped: ${day} ${monthMatch[1]} ${year}`
-        );
-        continue;
-      }
+   for (const day of days) {
+  const explicitYearMatch = remaining.match(/\b(20\d{2})\b/);
 
-      const departureDate = [
-        year,
-        String(month + 1).padStart(2, "0"),
-        String(day).padStart(2, "0"),
-      ].join("-");
+  const today = new Date();
+  const todayMonth = today.getMonth();
+  const todayDay = today.getDate();
+
+  // Explicit year always takes priority.
+  // Otherwise, dates before today's month/day move to next year.
+  const dateYear = explicitYearMatch
+    ? Number(explicitYearMatch[1])
+    : (
+        month < todayMonth ||
+        (month === todayMonth && day < todayDay)
+      )
+      ? year + 1
+      : year;
+
+  const date = new Date(Date.UTC(dateYear, month, day));
+
+  if (
+    date.getUTCFullYear() !== dateYear ||
+    date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day
+  ) {
+    warnings.push(
+      `Invalid calendar date skipped: ${day} ${monthMatch[1]} ${dateYear}`
+    );
+    continue;
+  }
+
+  const departureDate = [
+    dateYear,
+    String(month + 1).padStart(2, "0"),
+    String(day).padStart(2, "0"),
+  ].join("-");
 
       // Do not silently discard repeated source entries.
       sector.dates.push({
