@@ -53,7 +53,7 @@ export default function Login() {
         data = JSON.parse(responseText) as LoginResponse;
       } catch {
         alert(
-          `Laravel API returned an invalid response.\nHTTP Status: ${response.status}`
+          `Invalid server response.\nHTTP Status: ${response.status}`
         );
         return;
       }
@@ -88,7 +88,19 @@ export default function Login() {
         return;
       }
 
-      alert(data.message || "Invalid email or password");
+      if (response.status === 401) {
+        alert(data.message || "Invalid email or password");
+        return;
+      }
+
+      if (response.status === 403) {
+        alert(
+          data.message || "Your account is not active."
+        );
+        return;
+      }
+
+      alert(data.message || "Login failed.");
     } catch (error) {
       console.error("LOGIN ERROR:", error);
 
@@ -138,7 +150,7 @@ export default function Login() {
             </h3>
 
             <p className="text-muted mb-0">
-              Agent Login Portal
+              B2B Agent Portal
             </p>
           </div>
 
