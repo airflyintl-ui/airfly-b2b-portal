@@ -204,62 +204,82 @@ function emptySector(
   };
 }
 
+type NoticeHeader = {
+  origin: string;
+  destination: string;
+  airlineCode: string;
+  inlineDetails: string;
+};
+
+function parseNoticeHeader(rawLine: string): NoticeHeader | null {
+  const line = rawLine.trim().toUpperCase();
+  if (!line) return null;
+
+  // Airline first: OV CGP DXB, OV CGP-DXB, OV-CGP-DXB
+  const airlineFirst = line.match(
+    /^([A-Z0-9]{2,3})[\s-]+([A-Z]{3})[\s-]+([A-Z]{3})(?:\s*[-.:]\s*|\s+)?(.*)$/i
+  );
+  if (airlineFirst) {
+    const code = airlineFirst[1].toUpperCase();
+    // Prevent treating a three-letter origin as an airline code.
+    if (AIRLINE_NAMES[code] || /^[A-Z0-9]{2,3}$/.test(code)) {
+      return {
+        airlineCode: code,
+        origin: airlineFirst[2].toUpperCase(),
+        destination: airlineFirst[3].toUpperCase(),
+        inlineDetails: (airlineFirst[4] || "").trim(),
+      };
+    }
+  }
+
+  // Legacy: CGP DXB OV 03-15 JAN
+  const legacy = line.match(
+    /^([A-Z]{3})[\s-]+([A-Z]{3})[\s-]+([A-Z0-9]{2,3})(?:\s*[-.:]\s*|\s+)?(.*)$/i
+  );
+  if (legacy) {
+    return {
+      origin: legacy[1].toUpperCase(),
+      destination: legacy[2].toUpperCase(),
+      airlineCode: legacy[3].toUpperCase(),
+      inlineDetails: (legacy[4] || "").trim(),
+    };
+  }
+
+  return null;
+}
+
 function parseNotice(notice: string): ParseResult {
-  const grouped = new Map<string, SectorForm>();
   const warnings: string[] = [];
+  const lines = notice.split(/\r?\n/).filter((line) => line.trim().length > 0);
+
+  type NoticeBlock = {
+    header: NoticeHeader;
+    lines: string[];
+  };
+
+  const blocks: NoticeBlock[] = [];
   const unassignedLines: string[] = [];
+  let currentBlock: NoticeBlock | null = null;
 
-  // Keep every non-empty source line exactly as the admin typed it.
-  const lines = notice
-    .split(/\r?\n/)
-    .filter((line) => line.trim().length > 0);
-
+  // Group each sector header with all following detail lines until the next header.
   for (const rawLine of lines) {
-    const line = rawLine.trim().toUpperCase();
-
-    let origin = "";
-    let destination = "";
-    let airlineCode = "";
-    let remaining = "";
-
-    // Hyphen format: FZ-CGP-DXB-08/10/14DEC.33500
-    // Also accepts spaces or mixed separators: FZ CGP-DXB 08/10 DEC.
-    const hyphenHeader = line.match(
-      /^([A-Z0-9]{2,3})[\s-]+([A-Z]{3})[\s-]+([A-Z]{3})[-.:\s]+(.+)$/i
-    );
-
-    // Airline-first format: OV CGP MCT 12,14 DEC M 37,000
-    const airlineFirstHeader = line.match(
-      /^([A-Z0-9]{2,3})\s+([A-Z]{3})\s+([A-Z]{3})\s+(.+)$/i
-    );
-
-    // Existing format: CGP MCT OV 12,14 DEC FARE-37000
-    const legacyHeader = line.match(
-      /^([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+(.+)$/i
-    );
-
-    if (hyphenHeader) {
-      airlineCode = hyphenHeader[1];
-      origin = hyphenHeader[2];
-      destination = hyphenHeader[3];
-      remaining = hyphenHeader[4];
-    } else if (airlineFirstHeader) {
-      airlineCode = airlineFirstHeader[1];
-      origin = airlineFirstHeader[2];
-      destination = airlineFirstHeader[3];
-      remaining = airlineFirstHeader[4];
-    } else if (legacyHeader) {
-      origin = legacyHeader[1];
-      destination = legacyHeader[2];
-      airlineCode = legacyHeader[3];
-      remaining = legacyHeader[4];
+    const header = parseNoticeHeader(rawLine);
+    if (header) {
+      currentBlock = { header, lines: [rawLine] };
+      blocks.push(currentBlock);
+    } else if (currentBlock) {
+      currentBlock.lines.push(rawLine);
     } else {
       unassignedLines.push(rawLine);
-      warnings.push(`Could not identify sector/airline: ${rawLine.trim()}`);
-      continue;
     }
+  }
 
+  const grouped = new Map<string, SectorForm>();
+
+  for (const block of blocks) {
+    const { origin, destination, airlineCode, inlineDetails } = block.header;
     const key = `${origin}-${destination}`;
+
     if (!grouped.has(key)) {
       grouped.set(key, {
         origin,
@@ -269,127 +289,115 @@ function parseNotice(notice: string): ParseResult {
       });
     }
 
-    const sector = grouped.get(key);
-    if (!sector) {
-      unassignedLines.push(rawLine);
-      continue;
-    }
+    const sector = grouped.get(key)!;
+    sector.notice_lines.push(...block.lines);
 
-    // Preserve this source line even when some details cannot be parsed.
-    sector.notice_lines.push(rawLine);
+    // All details in this sector block are considered together. This lets
+    // dates, seats and meal notes appear on separate lines in any order.
+    const detailText = [inlineDetails, ...block.lines.slice(1)]
+      .filter(Boolean)
+      .join(" ")
+      .toUpperCase();
 
-    const monthMatch = remaining.match(
-      /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/i
+    const monthMatches = Array.from(
+      detailText.matchAll(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b/g)
     );
 
-    if (!monthMatch || monthMatch.index === undefined) {
-      warnings.push(`Month/date not recognized; line preserved: ${rawLine.trim()}`);
-      continue;
-    }
-
-    const month = MONTHS[monthMatch[1].toUpperCase()];
-    if (month === undefined) {
-      warnings.push(`Month not supported; line preserved: ${rawLine.trim()}`);
-      continue;
-    }
-
-    // Date list is normally before the month: 03,06,09-12 JAN.
-    // Also tolerate a month followed by days: JAN 03,06,09-12.
-    const beforeMonth = remaining.slice(0, monthMatch.index);
-    const afterMonthToken = remaining.slice(
-      monthMatch.index + monthMatch[0].length
-    );
-    const beforeDayMatches = Array.from(
-      beforeMonth.matchAll(/(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g)
-    );
-    const afterDayMatches = Array.from(
-      afterMonthToken.matchAll(/(?:^|[\s,/.])(\d{1,2})(?:\s*-\s*(\d{1,2}))?(?=$|[\s,/.])/g)
-    );
-    const dayMatches = beforeDayMatches.length
-      ? beforeDayMatches
-      : afterDayMatches;
-    const daySource = beforeDayMatches.length ? beforeMonth : afterMonthToken;
-    const days: number[] = [];
-    let invalidDatePart = false;
-
-    for (const dayMatch of dayMatches) {
-      const startDay = Number(dayMatch[1]);
-      const endDay = dayMatch[2] ? Number(dayMatch[2]) : startDay;
-
-      if (
-        startDay < 1 ||
-        startDay > 31 ||
-        endDay < 1 ||
-        endDay > 31 ||
-        endDay < startDay
-      ) {
-        invalidDatePart = true;
-        continue;
-      }
-
-      for (let day = startDay; day <= endDay; day++) {
-        if (!days.includes(day)) days.push(day);
-      }
-    }
-
-    if (invalidDatePart) {
-      warnings.push(`Invalid date part; valid dates on the line were retained: ${rawLine.trim()}`);
-    }
-
-    if (!days.length) {
-      warnings.push(`Travel date not recognized; line preserved: ${rawLine.trim()}`);
-      continue;
-    }
-
-    // Remove the date portion before checking optional flight details.
-    let detailsText = `${beforeMonth} ${afterMonthToken}`;
-    if (beforeDayMatches.length) {
-      detailsText = afterMonthToken;
-    } else {
-      detailsText = afterMonthToken.replace(
-        /(?:^|[\s,/.])\d{1,2}(?:\s*-\s*\d{1,2})?(?=$|[\s,/.])/g,
-        " "
+    if (!monthMatches.length) {
+      warnings.push(
+        `Month/date not recognized; original lines preserved for ${origin}-${destination}.`
       );
     }
 
-    // Accept FARE-37000, 37,000, .42000 and 42000 at the end.
-    const fareMatch = detailsText.match(
-      /(?:\bFARE\s*[-:]?\s*|\s+|(?<!\d)\.)([\d,]+(?:\.\d{1,2})?)\s*$/i
+    const explicitYearMatch = detailText.match(/\b(20\d{2})\b/);
+    const current = new Date();
+    const currentYear = current.getFullYear();
+
+    // Extract each month group separately, allowing e.g. 28 DEC, 03-05 JAN.
+    const parsedDates: { day: number; month: number; year: number }[] = [];
+
+    for (let monthIndex = 0; monthIndex < monthMatches.length; monthIndex++) {
+      const monthMatch = monthMatches[monthIndex];
+      if (monthMatch.index === undefined) continue;
+
+      const segmentStart = monthIndex === 0 ? 0 : monthMatches[monthIndex - 1].index! + monthMatches[monthIndex - 1][0].length;
+      const segmentEnd = monthIndex + 1 < monthMatches.length
+        ? monthMatches[monthIndex + 1].index!
+        : detailText.length;
+      const beforeMonth = detailText.slice(segmentStart, monthMatch.index);
+      const afterMonth = detailText.slice(monthMatch.index + monthMatch[0].length, segmentEnd);
+
+      const beforeMatches = Array.from(
+        beforeMonth.matchAll(/(\d{1,2})(?:\s*[-/]\s*(\d{1,2}))?/g)
+      );
+      const afterMatches = Array.from(
+        afterMonth.matchAll(/(?:^|[\s,/.])(\d{1,2})(?:\s*[-/]\s*(\d{1,2}))?(?=$|[\s,/.])/g)
+      );
+      const dayMatches = beforeMatches.length ? beforeMatches : afterMatches;
+
+      if (!dayMatches.length) continue;
+
+      const month = MONTHS[monthMatch[1].toUpperCase()];
+      const days: number[] = [];
+
+      for (const match of dayMatches) {
+        const first = Number(match[1]);
+        const last = match[2] ? Number(match[2]) : first;
+        if (first < 1 || first > 31 || last < first || last > 31) {
+          warnings.push(`Invalid date range near ${monthMatch[1]} in ${origin}-${destination}.`);
+          continue;
+        }
+        for (let day = first; day <= last; day++) {
+          if (!days.includes(day)) days.push(day);
+        }
+      }
+
+      for (const day of days) {
+        let year = explicitYearMatch ? Number(explicitYearMatch[1]) : currentYear;
+        if (
+          !explicitYearMatch &&
+          (month < current.getMonth() ||
+            (month === current.getMonth() && day < current.getDate()))
+        ) {
+          year += 1;
+        }
+        parsedDates.push({ day, month, year });
+      }
+    }
+
+    if (!parsedDates.length) {
+      warnings.push(`Travel date not recognized; original lines preserved for ${origin}-${destination}.`);
+      continue;
+    }
+
+    // Fare may be on the date line or a separate line.
+    const fareMatches = Array.from(
+      detailText.matchAll(/(?:\bFARE\s*[-:]?\s*|(?<!\d)\.)?(\d{1,3}(?:,\d{3})+|\d{4,6})(?:\.\d{1,2})?/gi)
     );
-    const fare: number | "" = fareMatch
-      ? Number(fareMatch[1].replace(/,/g, ""))
-      : "";
-
-    if (fareMatch && !Number.isFinite(fare)) {
-      warnings.push(`Fare not recognized; line preserved: ${rawLine.trim()}`);
+    let fare: number | "" = "";
+    if (fareMatches.length) {
+      const candidates = fareMatches
+        .map((match) => Number(match[1].replace(/,/g, "")))
+        .filter((value) =>
+          Number.isFinite(value) &&
+          value >= 1000 &&
+          value <= 999999 &&
+          value !== Number(explicitYearMatch?.[1] || 0)
+        );
+      if (candidates.length) fare = candidates[candidates.length - 1];
     }
 
-    if (fareMatch && fareMatch.index !== undefined) {
-      detailsText = detailsText.slice(0, fareMatch.index);
-    }
-
-    // Accept T-04H, (T-02), T-3.25 and T 03 H.
-    const transitMatch = detailsText.match(
+    const transitMatch = detailText.match(
       /\bT\s*[-:]?\s*(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\s*H?\b/i
     );
-    const transitHours: number | "" = transitMatch
-      ? Number(transitMatch[1])
-      : "";
-    const transitMinutes: number | "" = transitMatch?.[2]
-      ? Number(transitMatch[2])
-      : "";
+    const transitHours: number | "" = transitMatch ? Number(transitMatch[1]) : "";
+    const transitMinutes: number | "" = transitMatch?.[2] ? Number(transitMatch[2]) : "";
+    const validTransit = !!transitMatch && Number(transitMinutes || 0) <= 59;
 
-    if (Number(transitMinutes || 0) > 59) {
-      warnings.push(`Transit minutes are invalid; transit left blank: ${rawLine.trim()}`);
-    }
-
-    const flightTagMatch = detailsText.match(
+    const flightTagMatch = detailText.match(
       /(?:^|[\s(])(M\s*\/\s*N|M|N|E|D)(?=$|[\s)])/i
     );
-    const flightCode = flightTagMatch?.[1]
-      ?.replace(/\s+/g, "")
-      .toUpperCase();
-
+    const flightCode = flightTagMatch?.[1]?.replace(/\s+/g, "").toUpperCase() || "";
     let flightType: FlightType | null = null;
     if (flightCode === "M") flightType = "Morning";
     else if (flightCode === "N") flightType = "Night";
@@ -398,86 +406,64 @@ function parseNotice(notice: string): ParseResult {
     else if (flightCode === "D") flightType = "Day";
 
     let foodText = "";
-    if (/\b2\s*FOOD\b/i.test(detailsText)) {
-      foodText = "2 FOOD";
-    } else if (/\bWITH\s+FOOD\b/i.test(detailsText)) {
-      foodText = "WITH FOOD";
-    } else if (/\bFOOD\b/i.test(detailsText)) {
-      foodText = "FOOD";
-    }
+    if (/\b2\s*FOOD\b/i.test(detailText)) foodText = "2 FOOD";
+    else if (/\bWITH\s+FOOD\b/i.test(detailText)) foodText = "WITH FOOD";
+    else if (/\bFOOD\b/i.test(detailText)) foodText = "FOOD";
 
-    const direct = /\bDIRECT\b/i.test(detailsText);
-    const validTransit = transitMatch &&
-      Number(transitMinutes || 0) <= 59;
+    const seatMatch = detailText.match(/\b(\d{1,3})\s*(?:TOTAL\s*)?(?:SEATS?|PAX)\b/i);
+    const totalSeats = seatMatch ? Number(seatMatch[1]) : null;
+    const availableMatch = detailText.match(/\b(\d{1,3})\s*(?:AVAILABLE|AVAIL|LEFT)\b/i);
+    const availableSeats = availableMatch ? Number(availableMatch[1]) : null;
+
+    const direct = /\bDIRECT\b/i.test(detailText);
     const connectionType: ConnectionType | null = direct
       ? "Direct"
       : validTransit
         ? "Connecting"
         : null;
 
-    for (const day of days) {
-      const explicitYearMatch = remaining.match(/\b(20\d{2})\b/);
-      const today = new Date();
-      const todayMonth = today.getMonth();
-      const todayDay = today.getDate();
-      const currentYear = today.getFullYear();
-
-      // An explicit year in the notice always takes priority.
-      // Without an explicit year, past dates roll into the next year.
-      const dateYear = explicitYearMatch
-        ? Number(explicitYearMatch[1])
-        : month < todayMonth ||
-            (month === todayMonth && day < todayDay)
-          ? currentYear + 1
-          : currentYear;
-
-      const date = new Date(Date.UTC(dateYear, month, day));
+    for (const item of parsedDates) {
+      const date = new Date(Date.UTC(item.year, item.month, item.day));
       if (
-        date.getUTCFullYear() !== dateYear ||
-        date.getUTCMonth() !== month ||
-        date.getUTCDate() !== day
+        date.getUTCFullYear() !== item.year ||
+        date.getUTCMonth() !== item.month ||
+        date.getUTCDate() !== item.day
       ) {
-        warnings.push(
-          `Invalid calendar date skipped: ${day} ${monthMatch[1]} ${dateYear}`
-        );
+        warnings.push(`Invalid calendar date skipped: ${item.day} ${Object.keys(MONTHS).find((m) => MONTHS[m] === item.month)} ${item.year}`);
         continue;
       }
 
-      const departureDate = [
-        dateYear,
-        String(month + 1).padStart(2, "0"),
-        String(day).padStart(2, "0"),
-      ].join("-");
-
-      // Do not silently discard repeated source entries.
       sector.dates.push({
         ...emptyDate(),
-        departure_date: departureDate,
+        departure_date: [
+          item.year,
+          String(item.month + 1).padStart(2, "0"),
+          String(item.day).padStart(2, "0"),
+        ].join("-"),
         airline_code: airlineCode,
         airline_name: AIRLINE_NAMES[airlineCode] || airlineCode,
-        fare: fare === "" ? "" : fare,
+        fare,
         currency: "BDT",
         transit_hours: transitHours,
-        transit_minutes:
-          Number(transitMinutes || 0) <= 59 ? transitMinutes : "",
+        transit_minutes: validTransit ? transitMinutes : "",
         connection_type: connectionType,
         flight_type: flightType,
         meal_info: foodText || null,
         notice_food: foodText,
-        notice_tag: flightCode || "",
+        notice_tag: flightCode,
         stops: direct ? 0 : "",
+        total_seats: totalSeats,
+        available_seats: availableSeats,
       });
     }
   }
 
   const sectors = Array.from(grouped.values());
 
-  // Any line that cannot safely be assigned to a sector is still saved
-  // with the first sector's notice. If no sector was recognized, show a
-  // manual-entry sector so the admin can complete it without losing text.
   if (unassignedLines.length) {
     if (sectors.length) {
-      sectors[0].notice_lines.push(...unassignedLines);
+      sectors[0].notice_lines.unshift(...unassignedLines);
+      warnings.push("Some lines before the first sector header were kept with the first sector for review.");
     } else {
       sectors.push({
         origin: "",
@@ -485,18 +471,13 @@ function parseNotice(notice: string): ParseResult {
         notice_lines: [...unassignedLines],
         dates: [emptyDate()],
       });
+      warnings.push("No sector header was recognized. Original notice lines were preserved for manual entry.");
     }
   }
 
-  return {
-    sectors: sectors.map((sector) => ({
-      ...sector,
-      // Preserve the order in which travel dates appeared in the notice.
-      dates: sector.dates,
-    })),
-    warnings,
-  };
+  return { sectors, warnings };
 }
+
 function extractSectorNoticeLines(
   notice: string,
   origin: string,
@@ -504,55 +485,30 @@ function extractSectorNoticeLines(
 ): string[] {
   const wantedOrigin = origin.trim().toUpperCase();
   const wantedDestination = destination.trim().toUpperCase();
+  const allLines = notice.split(/\r?\n/).filter((line) => line.trim());
 
-  const allLines = notice
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const result: string[] = [];
+  let collecting = false;
 
-  const matchingLines = allLines.filter((rawLine) => {
-    const line = rawLine.toUpperCase();
+  for (const rawLine of allLines) {
+    const header = parseNoticeHeader(rawLine);
+    if (header) {
+      if (
+        header.origin === wantedOrigin &&
+        header.destination === wantedDestination
+      ) {
+        collecting = true;
+        result.push(rawLine);
+      } else {
+        collecting = false;
+      }
+    } else if (collecting) {
+      result.push(rawLine);
+    }
+  }
 
-    // Hyphen format: FZ-CGP-DXB-08/10/14DEC.33500
-    const hyphenHeader = line.match(
-      /^([A-Z0-9]{2,3})-([A-Z]{3})-([A-Z]{3})[-.]/
-    );
-
-    // Airline-first format: OV CGP MCT 12,14 DEC M 37,000
-    const airlineFirstHeader = line.match(
-      /^([A-Z0-9]{2,3})\s+([A-Z]{3})\s+([A-Z]{3})\s+/
-    );
-
-    // Existing format: CGP MCT OV 09,12 DEC FARE-37000
-    const legacyHeader = line.match(
-      /^([A-Z]{3})\s+([A-Z]{3})\s+([A-Z0-9]{2,3})\s+/
-    );
-
-    const lineOrigin = hyphenHeader
-      ? hyphenHeader[2]
-      : airlineFirstHeader
-        ? airlineFirstHeader[2]
-        : legacyHeader
-          ? legacyHeader[1]
-          : "";
-
-    const lineDestination = hyphenHeader
-      ? hyphenHeader[3]
-      : airlineFirstHeader
-        ? airlineFirstHeader[3]
-        : legacyHeader
-          ? legacyHeader[2]
-          : "";
-
-    return (
-      lineOrigin === wantedOrigin &&
-      lineDestination === wantedDestination
-    );
-  });
-
-  // For manually written/nonstandard notices, keep the original text
-  // instead of silently deleting it.
-  return matchingLines.length ? matchingLines : allLines;
+  // For manually written/nonstandard notices, preserve all source text.
+  return result.length ? result : allLines;
 }
 
 function makeDateFromLegacy(
