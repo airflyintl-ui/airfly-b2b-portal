@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import API from "@/services/api";
+import API from "../../services/api";
 
 type Flight = {
   flight_no?: string;
