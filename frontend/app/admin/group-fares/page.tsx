@@ -210,28 +210,25 @@ function parseNotice(
 ): ParseResult {
   const grouped = new Map<string, SectorForm>();
   const warnings: string[] = [];
+  const unassignedLines: string[] = [];
 
-  // Keep original source lines separately from the uppercase parser text.
-  // This lets each saved offer show only its own lines, exactly as entered.
+  // Keep every non-empty source line exactly as the admin typed it.
   const lines = notice
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+    .filter((line) => line.trim().length > 0);
 
   for (const rawLine of lines) {
-    const line = rawLine.toUpperCase();
-
-    if (/^FROM\s+[A-Z\s]+$/.test(line)) continue;
+    const line = rawLine.trim().toUpperCase();
 
     let origin = "";
     let destination = "";
     let airlineCode = "";
     let remaining = "";
 
-    // Hyphen/dot format: FZ-CGP-DXB-08/10/14DEC.33500
-    // Also accepts FZ-CGP-KWI.08/12/15DEC.42000
+    // Hyphen format: FZ-CGP-DXB-08/10/14DEC.33500
+    // Also accepts spaces or mixed separators: FZ CGP-DXB 08/10 DEC.
     const hyphenHeader = line.match(
-      /^([A-Z0-9]{2,3})-([A-Z]{3})-([A-Z]{3})[-.](.+)$/i
+      /^([A-Z0-9]{2,3})[\s-]+([A-Z]{3})[\s-]+([A-Z]{3})[-.:\s]+(.+)$/i
     );
 
     // Airline-first format: OV CGP MCT 12,14 DEC M 37,000
@@ -260,42 +257,76 @@ function parseNotice(
       airlineCode = legacyHeader[3];
       remaining = legacyHeader[4];
     } else {
-      warnings.push(`Unsupported notice line: ${line}`);
+      unassignedLines.push(rawLine);
+      warnings.push(`Could not identify sector/airline: ${rawLine.trim()}`);
       continue;
     }
+
+    const key = `${origin}-${destination}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        origin,
+        destination,
+        notice_lines: [],
+        dates: [],
+      });
+    }
+
+    const sector = grouped.get(key);
+    if (!sector) {
+      unassignedLines.push(rawLine);
+      continue;
+    }
+
+    // Preserve this source line even when some details cannot be parsed.
+    sector.notice_lines.push(rawLine);
 
     const monthMatch = remaining.match(
       /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/i
     );
 
     if (!monthMatch || monthMatch.index === undefined) {
-      warnings.push(`Month not found: ${line}`);
+      warnings.push(`Month/date not recognized; line preserved: ${rawLine.trim()}`);
       continue;
     }
 
     const month = MONTHS[monthMatch[1].toUpperCase()];
     if (month === undefined) {
-      warnings.push(`Unsupported month: ${line}`);
+      warnings.push(`Month not supported; line preserved: ${rawLine.trim()}`);
       continue;
     }
 
-    // The day list is before the month. Commas, slashes and ranges are valid.
-    const dayText = remaining.slice(0, monthMatch.index);
-    const dayMatches = Array.from(
-      dayText.matchAll(/(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g)
+    // Date list is normally before the month: 03,06,09-12 JAN.
+    // Also tolerate a month followed by days: JAN 03,06,09-12.
+    const beforeMonth = remaining.slice(0, monthMatch.index);
+    const afterMonthToken = remaining.slice(
+      monthMatch.index + monthMatch[0].length
     );
+    const beforeDayMatches = Array.from(
+      beforeMonth.matchAll(/(\d{1,2})(?:\s*-\s*(\d{1,2}))?/g)
+    );
+    const afterDayMatches = Array.from(
+      afterMonthToken.matchAll(/(?:^|[\s,/.])(\d{1,2})(?:\s*-\s*(\d{1,2}))?(?=$|[\s,/.])/g)
+    );
+    const dayMatches = beforeDayMatches.length
+      ? beforeDayMatches
+      : afterDayMatches;
+    const daySource = beforeDayMatches.length ? beforeMonth : afterMonthToken;
     const days: number[] = [];
+    let invalidDatePart = false;
 
     for (const dayMatch of dayMatches) {
       const startDay = Number(dayMatch[1]);
       const endDay = dayMatch[2] ? Number(dayMatch[2]) : startDay;
 
       if (
-        startDay < 1 || startDay > 31 ||
-        endDay < 1 || endDay > 31 ||
+        startDay < 1 ||
+        startDay > 31 ||
+        endDay < 1 ||
+        endDay > 31 ||
         endDay < startDay
       ) {
-        warnings.push(`Invalid date range: ${line}`);
+        invalidDatePart = true;
         continue;
       }
 
@@ -304,35 +335,45 @@ function parseNotice(
       }
     }
 
+    if (invalidDatePart) {
+      warnings.push(`Invalid date part; valid dates on the line were retained: ${rawLine.trim()}`);
+    }
+
     if (!days.length) {
-      warnings.push(`No valid travel dates: ${line}`);
+      warnings.push(`Travel date not recognized; line preserved: ${rawLine.trim()}`);
       continue;
     }
 
-    let afterMonth = remaining.slice(
-      monthMatch.index + monthMatch[0].length
-    );
+    // Remove the date portion before checking optional flight details.
+    let detailsText = `${beforeMonth} ${afterMonthToken}`;
+    if (beforeDayMatches.length) {
+      detailsText = afterMonthToken;
+    } else {
+      detailsText = afterMonthToken.replace(
+        /(?:^|[\s,/.])\d{1,2}(?:\s*-\s*\d{1,2})?(?=$|[\s,/.])/g,
+        " "
+      );
+    }
 
-    // Accept FARE-37000, 37,000, .42000 and 42000.
-    const fareMatch = afterMonth.match(
-      /(?:\bFARE\s*-\s*|\s+|(?<!\d)\.)([\d,]+(?:\.\d{1,2})?)\s*$/i
+    // Accept FARE-37000, 37,000, .42000 and 42000 at the end.
+    const fareMatch = detailsText.match(
+      /(?:\bFARE\s*[-:]?\s*|\s+|(?<!\d)\.)([\d,]+(?:\.\d{1,2})?)\s*$/i
     );
     const fare: number | "" = fareMatch
       ? Number(fareMatch[1].replace(/,/g, ""))
       : "";
 
     if (fareMatch && !Number.isFinite(fare)) {
-      warnings.push(`Invalid fare: ${line}`);
-      continue;
+      warnings.push(`Fare not recognized; line preserved: ${rawLine.trim()}`);
     }
 
     if (fareMatch && fareMatch.index !== undefined) {
-      afterMonth = afterMonth.slice(0, fareMatch.index);
+      detailsText = detailsText.slice(0, fareMatch.index);
     }
 
-    // T-04H and (T-02) are hours; legacy T-3.25 means 3h 25m.
-    const transitMatch = afterMonth.match(
-      /\bT\s*-\s*(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\s*H?\b/i
+    // Accept T-04H, (T-02), T-3.25 and T 03 H.
+    const transitMatch = detailsText.match(
+      /\bT\s*[-:]?\s*(\d{1,2})(?:\s*[.:/]\s*(\d{1,2}))?\s*H?\b/i
     );
     const transitHours: number | "" = transitMatch
       ? Number(transitMatch[1])
@@ -342,11 +383,10 @@ function parseNotice(
       : "";
 
     if (Number(transitMinutes || 0) > 59) {
-      warnings.push(`Invalid transit minutes: ${line}`);
-      continue;
+      warnings.push(`Transit minutes are invalid; transit left blank: ${rawLine.trim()}`);
     }
 
-    const flightTagMatch = afterMonth.match(
+    const flightTagMatch = detailsText.match(
       /(?:^|[\s(])(M\s*\/\s*N|M|N|E|D)(?=$|[\s)])/i
     );
     const flightCode = flightTagMatch?.[1]
@@ -361,36 +401,22 @@ function parseNotice(
     else if (flightCode === "D") flightType = "Day";
 
     let foodText = "";
-    if (/\b2\s*FOOD\b/i.test(afterMonth)) {
+    if (/\b2\s*FOOD\b/i.test(detailsText)) {
       foodText = "2 FOOD";
-    } else if (/\bWITH\s+FOOD\b/i.test(afterMonth)) {
+    } else if (/\bWITH\s+FOOD\b/i.test(detailsText)) {
       foodText = "WITH FOOD";
-    } else if (/\bFOOD\b/i.test(afterMonth)) {
+    } else if (/\bFOOD\b/i.test(detailsText)) {
       foodText = "FOOD";
     }
 
-    const direct = /\bDIRECT\b/i.test(afterMonth);
+    const direct = /\bDIRECT\b/i.test(detailsText);
+    const validTransit = transitMatch &&
+      Number(transitMinutes || 0) <= 59;
     const connectionType: ConnectionType | null = direct
       ? "Direct"
-      : transitMatch
+      : validTransit
         ? "Connecting"
         : null;
-
-    const key = `${origin}-${destination}`;
-    if (!grouped.has(key)) {
-      grouped.set(key, {
-        origin,
-        destination,
-        notice_lines: [],
-        dates: [],
-      });
-    }
-
-    const sector = grouped.get(key);
-    if (!sector) continue;
-
-    // One source line is stored once under its exact Origin-Destination sector.
-    sector.notice_lines.push(rawLine);
 
     for (const day of days) {
       const date = new Date(Date.UTC(year, month, day));
@@ -400,7 +426,7 @@ function parseNotice(
         date.getUTCDate() !== day
       ) {
         warnings.push(
-          `Invalid calendar date: ${day} ${monthMatch[1]} ${year}`
+          `Invalid calendar date skipped: ${day} ${monthMatch[1]} ${year}`
         );
         continue;
       }
@@ -411,29 +437,17 @@ function parseNotice(
         String(day).padStart(2, "0"),
       ].join("-");
 
-      // Multiple flights on the same sector/date are allowed. Only suppress
-      // an exactly repeated row; different airlines/times/fares are retained.
-      const exactDuplicate = sector.dates.some((item) =>
-        item.departure_date === departureDate &&
-        item.airline_code === airlineCode &&
-        Number(item.fare || 0) === Number(fare || 0) &&
-        item.transit_hours === transitHours &&
-        item.transit_minutes === transitMinutes &&
-        item.flight_type === flightType &&
-        item.connection_type === connectionType &&
-        (item.meal_info || item.notice_food || "") === foodText
-      );
-      if (exactDuplicate) continue;
-
+      // Do not silently discard repeated source entries.
       sector.dates.push({
         ...emptyDate(),
         departure_date: departureDate,
         airline_code: airlineCode,
         airline_name: AIRLINE_NAMES[airlineCode] || airlineCode,
-        fare,
+        fare: fare === "" ? "" : fare,
         currency: "BDT",
         transit_hours: transitHours,
-        transit_minutes: transitMinutes,
+        transit_minutes:
+          Number(transitMinutes || 0) <= 59 ? transitMinutes : "",
         connection_type: connectionType,
         flight_type: flightType,
         meal_info: foodText || null,
@@ -444,19 +458,33 @@ function parseNotice(
     }
   }
 
+  const sectors = Array.from(grouped.values());
+
+  // Any line that cannot safely be assigned to a sector is still saved
+  // with the first sector's notice. If no sector was recognized, show a
+  // manual-entry sector so the admin can complete it without losing text.
+  if (unassignedLines.length) {
+    if (sectors.length) {
+      sectors[0].notice_lines.push(...unassignedLines);
+    } else {
+      sectors.push({
+        origin: "",
+        destination: "",
+        notice_lines: [...unassignedLines],
+        dates: [emptyDate()],
+      });
+    }
+  }
+
   return {
-    sectors: Array.from(grouped.values())
-      .map((sector) => ({
-        ...sector,
-        dates: sector.dates.sort((a, b) =>
-          a.departure_date.localeCompare(b.departure_date)
-        ),
-      }))
-      .filter((sector) => sector.dates.length > 0),
+    sectors: sectors.map((sector) => ({
+      ...sector,
+      // Preserve the order in which travel dates appeared in the notice.
+      dates: sector.dates,
+    })),
     warnings,
   };
 }
-
 function extractSectorNoticeLines(
   notice: string,
   origin: string,
@@ -737,13 +765,6 @@ export default function AdminGroupFaresPage() {
 
     const result = parseNotice(form.notice_text, year);
 
-    if (!result.sectors.length) {
-      alert(
-        "No supported sector/date lines were found. Please check the notice format."
-      );
-      return;
-    }
-
     setForm((previous) => ({
       ...previous,
       sectors: result.sectors,
@@ -937,13 +958,6 @@ export default function AdminGroupFaresPage() {
   }
 
   async function saveDrafts() {
-    if (parseWarnings.length > 0) {
-      alert(
-        "Please resolve the notice warnings before saving. Correct the original notice and parse it again."
-      );
-      return;
-    }
-
     const token = localStorage.getItem("admin_token");
 
     if (!token) {
@@ -998,7 +1012,10 @@ export default function AdminGroupFaresPage() {
         const payload = {
           origin: sector.origin.trim().toUpperCase(),
           destination: sector.destination.trim().toUpperCase(),
-          notice_text: sector.notice_lines.join("\n"),
+          notice_text:
+            sector.notice_lines.length > 0
+              ? sector.notice_lines.join("\n")
+              : form.notice_text,
           return_date: form.return_date || null,
           description: form.description,
           terms_conditions: form.terms_conditions,
@@ -1084,13 +1101,6 @@ export default function AdminGroupFaresPage() {
   ) {
     e.preventDefault();
 
-    if (parseWarnings.length > 0) {
-      alert(
-        "Please resolve the notice warnings before saving."
-      );
-      return;
-    }
-
     if (form.sectors.length !== 1) {
       alert(
         "Please save multiple parsed sectors as Drafts first. Edit each sector separately before publishing."
@@ -1142,7 +1152,10 @@ export default function AdminGroupFaresPage() {
     const payload = {
       origin: sector.origin.trim().toUpperCase(),
       destination: sector.destination.trim().toUpperCase(),
-      notice_text: sector.notice_lines.join("\n"),
+      notice_text:
+        sector.notice_lines.length > 0
+          ? sector.notice_lines.join("\n")
+          : form.notice_text,
       return_date: form.return_date || null,
       description: form.description,
       terms_conditions: form.terms_conditions,
@@ -1612,7 +1625,7 @@ export default function AdminGroupFaresPage() {
                   />
 
                   <small className="text-muted">
-                    Supported: old format (DAC MCT OV), airline-first (OV CGP MCT), and hyphen format (FZ-CGP-DOH). Dates, fares, M/N, Direct, transit and FOOD are detected automatically.
+                    Old, current and mixed notice formats are detected where possible. Unknown or incomplete lines are preserved for manual review; unrecognized details remain blank.
                   </small>
                 </div>
 
@@ -1742,12 +1755,13 @@ export default function AdminGroupFaresPage() {
                       role="alert"
                     >
                       <h6 className="fw-bold">
-                        Notice Review Required
+                        Some Notice Lines Need Review
                       </h6>
 
                       <p className="mb-2">
-                        Duplicate or unsupported entries were found.
-                        Review the original notice and correct it before saving.
+                        Some details could not be identified automatically.
+                        The original notice lines are preserved. Please review the fields below;
+                        warnings alone do not prevent Draft saving.
                       </p>
 
                       <ul className="mb-0">
@@ -2264,8 +2278,7 @@ export default function AdminGroupFaresPage() {
                   onClick={saveDrafts}
                   disabled={
                     saving ||
-                    !form.sectors.length ||
-                    parseWarnings.length > 0
+                    !form.sectors.length
                   }
                 >
                   {saving ? "Saving..." : "Save as Draft"}
@@ -2276,7 +2289,7 @@ export default function AdminGroupFaresPage() {
                     type="submit"
                     className="btn btn-success px-4"
                     disabled={
-                      saving || parseWarnings.length > 0
+                      saving
                     }
                   >
                     {saving ? "Saving..." : "Save Changes"}
