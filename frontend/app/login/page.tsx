@@ -52,9 +52,7 @@ export default function Login() {
       try {
         data = JSON.parse(responseText) as LoginResponse;
       } catch {
-        alert(
-          `Invalid server response.\nHTTP Status: ${response.status}`
-        );
+        alert(`Invalid server response. HTTP Status: ${response.status}`);
         return;
       }
 
@@ -64,21 +62,14 @@ export default function Login() {
 
         // Save Agent authentication.
         localStorage.setItem("token", data.token);
-
-        // Save Agent information.
-        localStorage.setItem(
-          "agent",
-          JSON.stringify(data.agent || {})
-        );
+        localStorage.setItem("agent", JSON.stringify(data.agent || {}));
 
         alert("Login Successful");
 
-        // Return to Group Fare page when requested.
         const returnTo = new URLSearchParams(
           window.location.search
         ).get("returnTo");
 
-        // Only allow the intended internal destination.
         const redirectPath =
           returnTo === "/agent/group-fare"
             ? "/agent/group-fare"
@@ -94,9 +85,7 @@ export default function Login() {
       }
 
       if (response.status === 403) {
-        alert(
-          data.message || "Your account is not active."
-        );
+        alert(data.message || "Your account is not active.");
         return;
       }
 
@@ -171,10 +160,8 @@ export default function Login() {
                 placeholder="Enter Email"
                 value={email}
                 disabled={loading}
-                onChange={(event) =>
-                  setEmail(event.target.value)
-                }
-                autoComplete="username"
+                onChange={(event) => setEmail(event.target.value)}
+                autoComplete="email"
                 required
               />
             </div>
@@ -190,9 +177,7 @@ export default function Login() {
                 placeholder="Enter Password"
                 value={password}
                 disabled={loading}
-                onChange={(event) =>
-                  setPassword(event.target.value)
-                }
+                onChange={(event) => setPassword(event.target.value)}
                 autoComplete="current-password"
                 required
               />
