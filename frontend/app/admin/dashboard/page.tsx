@@ -72,7 +72,7 @@ const adminMenu: AdminMenuItem[] = [
   {
     title: "Airline Management",
     description: "Manage airline information",
-    icon: "✈️",
+    icon: "✈",
     path: "/admin/airlines",
     color: "primary",
   },
@@ -121,7 +121,7 @@ const adminMenu: AdminMenuItem[] = [
   {
     title: "Home Page Poster Control",
     description: "Upload, edit and manage homepage posters",
-    icon: "🖼️",
+    icon: "🖼",
     path: "/admin/homepage-posters",
     color: "info",
   },
@@ -138,6 +138,14 @@ const adminMenu: AdminMenuItem[] = [
     icon: "🛂",
     path: "/admin/visa-requests",
     color: "success",
+  },
+  {
+    title: "System Settings",
+    description:
+      "Manage exchange rate, service charge and registration requirements",
+    icon: "⚙️",
+    path: "/admin/settings",
+    color: "secondary",
   },
 ];
 
@@ -366,7 +374,7 @@ export default function AdminDashboard() {
     {
       title: "Total Bookings",
       value: dashboard.total_bookings ?? 0,
-      icon: "✈️",
+      icon: "✈",
       color: "info",
     },
     {
@@ -407,7 +415,7 @@ export default function AdminDashboard() {
     {
       title: "Total Group Fare Offers",
       value: groupFareStats.totalOffers,
-      icon: "✈️",
+      icon: "✈",
       color: "primary",
     },
     {
@@ -543,7 +551,7 @@ export default function AdminDashboard() {
             className="btn btn-outline-primary w-100 py-3"
             onClick={() => router.push("/admin/group-fares")}
           >
-            ✈️ Manage Group Fare Offers
+            ✈ Manage Group Fare Offers
           </button>
         </div>
 
