@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import API from "../../services/api";
 
@@ -11,13 +11,51 @@ export default function Register() {
   const [ownerName, setOwnerName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [tradeLicense, setTradeLicense] = useState("");
   const [civilAviationLicenseNo, setCivilAviationLicenseNo] =
     useState("");
+  const [civilAviationRequired, setCivilAviationRequired] =
+    useState(true);
+
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] =
     useState("");
 
-  const [loading, setLoading] = useState(false);
+  // LOAD PUBLIC SYSTEM SETTINGS
+  useEffect(() => {
+    const loadSettings = async () => {
+      try {
+        const response = await fetch(`${API}/public/settings`, {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
+          cache: "no-store",
+        });
+
+        const data = await response.json();
+
+        if (response.ok && data.success) {
+          setCivilAviationRequired(
+            data.settings?.civil_aviation_required !== false
+          );
+        }
+      } catch (error) {
+        console.error("PUBLIC SETTINGS ERROR:", error);
+
+        // If settings cannot be loaded, keep requirement ON.
+        setCivilAviationRequired(true);
+      } finally {
+        setSettingsLoaded(true);
+      }
+    };
+
+    loadSettings();
+  }, []);
 
   const handleRegister = async () => {
     if (!agencyName.trim()) {
@@ -40,7 +78,25 @@ export default function Register() {
       return;
     }
 
-    if (!civilAviationLicenseNo.trim()) {
+    if (!address.trim()) {
+      alert("Please enter agency address");
+      return;
+    }
+
+    if (!tradeLicense.trim()) {
+      alert("Please enter Trade License Number");
+      return;
+    }
+
+    if (!settingsLoaded) {
+      alert("Please wait. Registration settings are loading.");
+      return;
+    }
+
+    if (
+      civilAviationRequired &&
+      !civilAviationLicenseNo.trim()
+    ) {
       alert("Please enter Civil Aviation License Number");
       return;
     }
@@ -70,38 +126,29 @@ export default function Register() {
     try {
       const registerURL = `${API}/register`;
 
-      console.log("Laravel API:", API);
-      console.log("Register URL:", registerURL);
-
       const response = await fetch(registerURL, {
         method: "POST",
-
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-
         body: JSON.stringify({
           agency_name: agencyName.trim(),
           owner_name: ownerName.trim(),
           email: email.trim(),
           phone: phone.trim(),
+          address: address.trim(),
+          trade_license: tradeLicense.trim(),
 
-          // Civil Aviation License Number
-          // Keep as string to preserve leading zeroes
           civil_aviation_license_no:
-            civilAviationLicenseNo.trim(),
+            civilAviationLicenseNo.trim() || null,
 
           password: password,
           password_confirmation: passwordConfirmation,
         }),
       });
 
-      console.log("HTTP Status:", response.status);
-
       const responseText = await response.text();
-
-      console.log("Laravel Response:", responseText);
 
       let data;
 
@@ -119,44 +166,41 @@ export default function Register() {
 
       if (response.ok && data.success) {
         alert(
-          "Agency Registration Successful!\n\nYour Civil Aviation License is pending verification.\n\nPlease login with your email and password."
+          "Agency Registration Successful!\n\nYour registration is pending Admin approval.\n\nYou can login after your account is approved."
         );
 
         setAgencyName("");
         setOwnerName("");
         setEmail("");
         setPhone("");
+        setAddress("");
+        setTradeLicense("");
         setCivilAviationLicenseNo("");
         setPassword("");
         setPasswordConfirmation("");
 
         router.push("/login");
-
         return;
       }
 
       if (data.errors) {
-        let errorMessage = "";
-
-        Object.keys(data.errors).forEach((field) => {
-          errorMessage += data.errors[field]?.[0] || "";
-          errorMessage += "\n";
-        });
+        const errorMessage = Object.keys(data.errors)
+          .map((field) => data.errors[field]?.[0] || "")
+          .filter(Boolean)
+          .join("\n");
 
         alert(errorMessage || "Registration failed");
-
         return;
       }
 
       alert(
-        data.message ||
-          "Registration failed. Please try again."
+        data.message || "Registration failed. Please try again."
       );
     } catch (error) {
       console.error("REGISTER ERROR:", error);
 
       alert(
-        "Cannot connect to Laravel API.\n\nPlease check whether the Laravel backend is running."
+        "Cannot connect to Laravel API.\n\nPlease check whether the backend is running."
       );
     } finally {
       setLoading(false);
@@ -182,7 +226,6 @@ export default function Register() {
       >
         <div className="card-body p-4">
           {/* HEADER */}
-
           <div className="text-center mb-4">
             <img
               src="/images/logo.jpg"
@@ -205,86 +248,100 @@ export default function Register() {
           </div>
 
           {/* AGENCY NAME */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
               Agency Name *
             </label>
-
             <input
               type="text"
               className="form-control"
               placeholder="Enter agency name"
               value={agencyName}
               disabled={loading}
-              onChange={(e) =>
-                setAgencyName(e.target.value)
-              }
+              onChange={(e) => setAgencyName(e.target.value)}
             />
           </div>
 
           {/* OWNER NAME */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
               Owner Name *
             </label>
-
             <input
               type="text"
               className="form-control"
               placeholder="Enter owner name"
               value={ownerName}
               disabled={loading}
-              onChange={(e) =>
-                setOwnerName(e.target.value)
-              }
+              onChange={(e) => setOwnerName(e.target.value)}
             />
           </div>
 
           {/* EMAIL */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
               Email *
             </label>
-
             <input
               type="email"
               className="form-control"
               placeholder="agency@email.com"
               value={email}
               disabled={loading}
-              onChange={(e) =>
-                setEmail(e.target.value)
-              }
+              onChange={(e) => setEmail(e.target.value)}
             />
           </div>
 
           {/* PHONE */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
               Phone *
             </label>
-
             <input
               type="text"
               className="form-control"
               placeholder="017XXXXXXXX"
               value={phone}
               disabled={loading}
-              onChange={(e) =>
-                setPhone(e.target.value)
-              }
+              onChange={(e) => setPhone(e.target.value)}
+            />
+          </div>
+
+          {/* ADDRESS */}
+          <div className="mb-3">
+            <label className="form-label fw-semibold">
+              Agency Address *
+            </label>
+            <textarea
+              className="form-control"
+              placeholder="Enter complete agency address"
+              rows={3}
+              value={address}
+              disabled={loading}
+              onChange={(e) => setAddress(e.target.value)}
+            />
+          </div>
+
+          {/* TRADE LICENSE */}
+          <div className="mb-3">
+            <label className="form-label fw-semibold">
+              Trade License Number *
+            </label>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="Enter Trade License Number"
+              value={tradeLicense}
+              disabled={loading}
+              onChange={(e) => setTradeLicense(e.target.value)}
             />
           </div>
 
           {/* CIVIL AVIATION LICENSE */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
-              Civil Aviation / Travel Agency License No. *
+              Civil Aviation / Travel Agency License No.
+              {civilAviationRequired ? " *" : " (Optional)"}
             </label>
 
             <input
@@ -299,37 +356,32 @@ export default function Register() {
             />
 
             <small className="text-muted">
-              Enter your registered Travel Agency License
-              Number. Example: 0005048.
+              {civilAviationRequired
+                ? "This license number is required for registration."
+                : "This license number is optional at present."}
             </small>
           </div>
 
           {/* PASSWORD */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
               Password *
             </label>
-
             <input
               type="password"
               className="form-control"
               placeholder="Minimum 6 characters"
               value={password}
               disabled={loading}
-              onChange={(e) =>
-                setPassword(e.target.value)
-              }
+              onChange={(e) => setPassword(e.target.value)}
             />
           </div>
 
           {/* CONFIRM PASSWORD */}
-
           <div className="mb-3">
             <label className="form-label fw-semibold">
               Confirm Password *
             </label>
-
             <input
               type="password"
               className="form-control"
@@ -348,12 +400,11 @@ export default function Register() {
           </div>
 
           {/* REGISTER BUTTON */}
-
           <button
             type="button"
             className="btn btn-success w-100"
             onClick={handleRegister}
-            disabled={loading}
+            disabled={loading || !settingsLoaded}
             style={{
               height: "46px",
               fontWeight: "600",
@@ -362,11 +413,12 @@ export default function Register() {
           >
             {loading
               ? "Registering..."
-              : "Register Agency"}
+              : !settingsLoaded
+                ? "Loading Settings..."
+                : "Register Agency"}
           </button>
 
           {/* LOGIN LINK */}
-
           <div className="text-center mt-3">
             <span className="text-muted">
               Already have an agency account?
@@ -385,7 +437,6 @@ export default function Register() {
           </div>
 
           {/* FOOTER */}
-
           <p className="text-center mt-4 mb-0 text-muted">
             AIR FLY INTERNATIONAL B2B Portal
           </p>
