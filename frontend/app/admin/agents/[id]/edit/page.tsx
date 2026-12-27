@@ -33,6 +33,7 @@ export default function EditAgentPage() {
   const id = String(params.id);
 
   const [agent, setAgent] = useState<Agent | null>(null);
+
   const [form, setForm] = useState({
     agency_name: "",
     owner_name: "",
@@ -109,7 +110,9 @@ export default function EditAgentPage() {
   }, [loadAgent]);
 
   const handleChange = (
-    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
+    e: React.ChangeEvent<
+      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+    >
   ) => {
     const { name, value } = e.target;
 
@@ -150,11 +153,6 @@ export default function EditAgentPage() {
 
       if (!response.ok || !data.success) {
         setError(data.message || "Unable to update agent.");
-
-        if (response.status === 422 && data.message) {
-          setError(data.message);
-        }
-
         return;
       }
 
@@ -186,6 +184,7 @@ export default function EditAgentPage() {
     return (
       <div className="container py-5">
         <div className="alert alert-danger">{error}</div>
+
         <button
           className="btn btn-secondary"
           onClick={() => router.push("/admin/agents")}
@@ -322,19 +321,23 @@ export default function EditAgentPage() {
 
             <div className="row g-3">
               <div className="col-md-6">
-                <label className="form-label">Civil Aviation License</label>
+                <label className="form-label">
+                  Civil Aviation License
+                </label>
                 <input
                   className="form-control"
-                  value={agent.civil_aviation_license_no || ""}
+                  value={agent?.civil_aviation_license_no || ""}
                   disabled
                 />
               </div>
 
               <div className="col-md-6">
-                <label className="form-label">Civil Aviation Agency</label>
+                <label className="form-label">
+                  Civil Aviation Agency
+                </label>
                 <input
                   className="form-control"
-                  value={agent.civil_aviation_agency_name || ""}
+                  value={agent?.civil_aviation_agency_name || ""}
                   disabled
                 />
               </div>
@@ -343,7 +346,7 @@ export default function EditAgentPage() {
                 <label className="form-label">Expiry Date</label>
                 <input
                   className="form-control"
-                  value={agent.civil_aviation_expiry_date || ""}
+                  value={agent?.civil_aviation_expiry_date || ""}
                   disabled
                 />
               </div>
@@ -352,7 +355,7 @@ export default function EditAgentPage() {
                 <label className="form-label">Registry Status</label>
                 <input
                   className="form-control"
-                  value={agent.civil_aviation_registry_status || ""}
+                  value={agent?.civil_aviation_registry_status || ""}
                   disabled
                 />
               </div>
@@ -362,7 +365,7 @@ export default function EditAgentPage() {
                 <input
                   className="form-control"
                   value={
-                    agent.civil_aviation_verified
+                    agent?.civil_aviation_verified
                       ? "Verified"
                       : "Not Verified"
                   }
