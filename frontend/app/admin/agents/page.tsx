@@ -197,9 +197,11 @@ export default function AdminAgentsPage() {
     );
   }
 
-  const activeCount = agents.filter(
-    (agent) => agent.status === "active"
-  ).length;
+ const activeCount = agents.filter(
+  (agent) =>
+    agent.status === "active" ||
+    agent.status === "approved"
+).length;
 
   const inactiveCount = agents.filter(
     (agent) => agent.status === "inactive"
