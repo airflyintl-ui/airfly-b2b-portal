@@ -10,8 +10,16 @@ type Agent = {
   owner_name?: string | null;
   email?: string | null;
   mobile?: string | null;
+  phone?: string | null;
   trade_license?: string | null;
+  wallet?: string | number | null;
   status?: string | null;
+  civil_aviation_license_no?: string | null;
+  civil_aviation_agency_name?: string | null;
+  civil_aviation_expiry_date?: string | null;
+  civil_aviation_registry_status?: string | null;
+  civil_aviation_verified?: boolean;
+  civil_aviation_required?: boolean;
 };
 
 type AgentsResponse = {
@@ -20,30 +28,14 @@ type AgentsResponse = {
   agents?: Agent[];
 };
 
-type AgentUpdateResponse = {
-  success?: boolean;
-  message?: string;
-  agent?: Agent;
-};
-
-type PasswordResetResponse = {
-  success?: boolean;
-  message?: string;
-  errors?: { password?: string[] };
-};
-
-export default function AdminAgents() {
+export default function AdminAgentsPage() {
   const router = useRouter();
 
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState<number | null>(null);
-
-  const [resetAgent, setResetAgent] = useState<Agent | null>(null);
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [resetting, setResetting] = useState(false);
+  const [deleting, setDeleting] = useState<number | null>(null);
 
   const loadAgents = useCallback(async () => {
     const token = localStorage.getItem("admin_token");
@@ -57,7 +49,8 @@ export default function AdminAgents() {
       setLoading(true);
       setError("");
 
-      const response = await fetch(`${API}/agents`, {
+      const response = await fetch(`${API}/admin/agents`, {
+        method: "GET",
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
@@ -67,8 +60,14 @@ export default function AdminAgents() {
 
       const data = (await response.json()) as AgentsResponse;
 
-      if (response.status === 401 || response.status === 403) {
-        setError("Admin authorization failed. Please login again.");
+      if (response.status === 401) {
+        localStorage.removeItem("admin_token");
+        router.replace("/admin/login");
+        return;
+      }
+
+      if (response.status === 403) {
+        setError("Admin access denied.");
         return;
       }
 
@@ -79,7 +78,7 @@ export default function AdminAgents() {
 
       setAgents(data.agents || []);
     } catch (err) {
-      console.error(err);
+      console.error("LOAD AGENTS ERROR:", err);
       setError("Cannot connect to backend.");
     } finally {
       setLoading(false);
@@ -94,9 +93,9 @@ export default function AdminAgents() {
     return () => window.clearTimeout(timer);
   }, [loadAgents]);
 
-  const updateStatus = async (
+  const changeStatus = async (
     id: number,
-    status: "approved" | "pending" | "rejected"
+    status: "active" | "inactive"
   ) => {
     const token = localStorage.getItem("admin_token");
 
@@ -106,7 +105,7 @@ export default function AdminAgents() {
     }
 
     const confirmed = window.confirm(
-      `Are you sure you want to change this agent status to ${status}?`
+      `Are you sure you want to change this agency status to ${status}?`
     );
 
     if (!confirmed) return;
@@ -114,52 +113,48 @@ export default function AdminAgents() {
     try {
       setUpdating(id);
 
-      const response = await fetch(`${API}/agents/${id}`, {
-        method: "PUT",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ status }),
-      });
+      const response = await fetch(
+        `${API}/admin/agents/${id}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status }),
+        }
+      );
 
-      const data = (await response.json()) as AgentUpdateResponse;
+      const data = await response.json();
 
-      if (!response.ok || !data.success || !data.agent) {
-        alert(data.message || "Unable to update agent.");
+      if (response.status === 401) {
+        localStorage.removeItem("admin_token");
+        router.replace("/admin/login");
         return;
       }
 
-      setAgents((previous) =>
-        previous.map((agent) =>
-          agent.id === id
-            ? { ...agent, status: data.agent?.status }
-            : agent
-        )
-      );
+      if (!response.ok || !data.success) {
+        alert(data.message || "Unable to update agent status.");
+        return;
+      }
 
+      await loadAgents();
       alert("Agent status updated successfully.");
     } catch (err) {
-      console.error(err);
+      console.error("STATUS UPDATE ERROR:", err);
       alert("Cannot connect to backend.");
     } finally {
       setUpdating(null);
     }
   };
 
-  const handleResetPassword = async () => {
-    if (!resetAgent) return;
+  const deleteAgent = async (agent: Agent) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to permanently delete ${agent.agency_name || "this agency"}?`
+    );
 
-    if (newPassword.length < 8) {
-      alert("Password must be at least 8 characters.");
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      alert("Passwords do not match.");
-      return;
-    }
+    if (!confirmed) return;
 
     const token = localStorage.getItem("admin_token");
 
@@ -168,60 +163,57 @@ export default function AdminAgents() {
       return;
     }
 
-    const confirmed = window.confirm(
-      `Are you sure you want to reset password for ${resetAgent.email}?`
-    );
-
-    if (!confirmed) return;
-
     try {
-      setResetting(true);
+      setDeleting(agent.id);
 
       const response = await fetch(
-        `${API}/agents/${resetAgent.id}/reset-password`,
+        `${API}/admin/agents/${agent.id}`,
         {
-          method: "POST",
+          method: "DELETE",
           headers: {
             Accept: "application/json",
-            "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({
-            password: newPassword,
-            password_confirmation: confirmPassword,
-          }),
         }
       );
 
-      const data = (await response.json()) as PasswordResetResponse;
+      const data = await response.json();
 
-      if (!response.ok || !data.success) {
-        alert(
-          data.message ||
-            data.errors?.password?.[0] ||
-            "Unable to reset password."
-        );
+      if (response.status === 401) {
+        localStorage.removeItem("admin_token");
+        router.replace("/admin/login");
         return;
       }
 
-      alert("Agent password reset successfully.");
+      if (!response.ok || !data.success) {
+        alert(data.message || "Unable to delete agent.");
+        return;
+      }
 
-      setResetAgent(null);
-      setNewPassword("");
-      setConfirmPassword("");
+      setAgents((previous) =>
+        previous.filter((item) => item.id !== agent.id)
+      );
+
+      alert("Agent deleted successfully.");
     } catch (err) {
-      console.error(err);
+      console.error("DELETE AGENT ERROR:", err);
       alert("Cannot connect to backend.");
     } finally {
-      setResetting(false);
+      setDeleting(null);
     }
   };
 
-  const statusBadge = (status: string) => {
-    if (status === "approved") return "badge bg-success";
-    if (status === "rejected") return "badge bg-danger";
-    return "badge bg-warning text-dark";
-  };
+  const activeCount = agents.filter(
+    (agent) => agent.status === "active"
+  ).length;
+
+  const pendingCount = agents.filter(
+    (agent) => agent.status === "pending"
+  ).length;
+
+  const inactiveCount = agents.filter(
+    (agent) => agent.status !== "active" && agent.status !== "pending"
+  ).length;
 
   if (loading) {
     return (
@@ -236,18 +228,34 @@ export default function AdminAgents() {
     <div className="container-fluid py-4">
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
         <div>
-          <h2 className="fw-bold">Agent Management</h2>
+          <h2 className="fw-bold mb-1">Agent Management</h2>
           <p className="text-muted mb-0">
-            AIR FLY INTERNATIONAL - B2B Agents
+            AIR FLY INTERNATIONAL - B2B Agencies
           </p>
         </div>
 
-        <button
-          className="btn btn-outline-secondary"
-          onClick={() => router.push("/admin/dashboard")}
-        >
-          ← Dashboard
-        </button>
+        <div className="d-flex flex-wrap gap-2">
+          <button
+            className="btn btn-primary"
+            onClick={() => router.push("/admin/agents/create")}
+          >
+            + Add Agent
+          </button>
+
+          <button
+            className="btn btn-outline-secondary"
+            onClick={() => router.push("/admin/dashboard")}
+          >
+            Dashboard
+          </button>
+
+          <button
+            className="btn btn-outline-primary"
+            onClick={() => void loadAgents()}
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -262,16 +270,57 @@ export default function AdminAgents() {
         </div>
       )}
 
-      <div className="card shadow-sm border-0">
-        <div className="card-body">
-          <div className="d-flex justify-content-between align-items-center mb-3">
-            <h5 className="fw-bold mb-0">All Agents</h5>
-            <span className="badge bg-primary">Total: {agents.length}</span>
+      <div className="row g-3 mb-4">
+        <div className="col-md-3">
+          <div className="card border-0 shadow-sm">
+            <div className="card-body">
+              <small className="text-muted">Total Agencies</small>
+              <h3 className="fw-bold mb-0">{agents.length}</h3>
+            </div>
           </div>
+        </div>
+
+        <div className="col-md-3">
+          <div className="card border-0 shadow-sm">
+            <div className="card-body">
+              <small className="text-muted">Active Agencies</small>
+              <h3 className="fw-bold text-success mb-0">
+                {activeCount}
+              </h3>
+            </div>
+          </div>
+        </div>
+
+        <div className="col-md-3">
+          <div className="card border-0 shadow-sm">
+            <div className="card-body">
+              <small className="text-muted">Pending Agencies</small>
+              <h3 className="fw-bold text-warning mb-0">
+                {pendingCount}
+              </h3>
+            </div>
+          </div>
+        </div>
+
+        <div className="col-md-3">
+          <div className="card border-0 shadow-sm">
+            <div className="card-body">
+              <small className="text-muted">Inactive / Rejected</small>
+              <h3 className="fw-bold text-danger mb-0">
+                {inactiveCount}
+              </h3>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card border-0 shadow-sm">
+        <div className="card-body">
+          <h5 className="fw-bold mb-3">All Registered Agencies</h5>
 
           {agents.length === 0 ? (
             <div className="text-center text-muted py-5">
-              No agents found.
+              No agencies found.
             </div>
           ) : (
             <div className="table-responsive">
@@ -282,58 +331,119 @@ export default function AdminAgents() {
                     <th>Agency</th>
                     <th>Owner</th>
                     <th>Email</th>
-                    <th>Phone</th>
+                    <th>Mobile</th>
+                    <th>Wallet</th>
                     <th>Trade License</th>
-                    <th>Status</th>
-                    <th>Action</th>
+                    <th>Civil Aviation License</th>
+                    <th>CA Status</th>
+                    <th>Agency Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
+
                 <tbody>
                   {agents.map((agent) => (
                     <tr key={agent.id}>
                       <td>{agent.id}</td>
-                      <td>{agent.agency_name || "-"}</td>
+
+                      <td className="fw-semibold">
+                        {agent.agency_name || "-"}
+                      </td>
+
                       <td>{agent.owner_name || "-"}</td>
+
                       <td>{agent.email || "-"}</td>
-                      <td>{agent.mobile || "-"}</td>
+
+                      <td>{agent.mobile || agent.phone || "-"}</td>
+
+                      <td className="fw-semibold text-success">
+                        ৳
+                        {Number(agent.wallet || 0).toLocaleString(
+                          "en-BD",
+                          {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          }
+                        )}
+                      </td>
+
                       <td>{agent.trade_license || "-"}</td>
+
                       <td>
-                        <span className={statusBadge(agent.status || "pending")}>
-                          {agent.status || "pending"}
+                        {agent.civil_aviation_license_no || "-"}
+                      </td>
+
+                      <td>
+                        {agent.civil_aviation_verified ? (
+                          <span className="badge bg-success">
+                            Verified
+                          </span>
+                        ) : (
+                          <span className="badge bg-warning text-dark">
+                            Not Verified
+                          </span>
+                        )}
+                      </td>
+
+                      <td>
+                        <span
+                          className={
+                            agent.status === "active"
+                              ? "badge bg-success"
+                              : agent.status === "pending"
+                                ? "badge bg-warning text-dark"
+                                : "badge bg-danger"
+                          }
+                        >
+                          {agent.status || "unknown"}
                         </span>
                       </td>
+
                       <td>
-                        <div className="d-flex flex-wrap gap-2">
-                          <button
-                            className="btn btn-sm btn-success"
-                            disabled={updating === agent.id || agent.status === "approved"}
-                            onClick={() => updateStatus(agent.id, "approved")}
-                          >
-                            Approve
-                          </button>
-                          <button
-                            className="btn btn-sm btn-warning"
-                            disabled={updating === agent.id || agent.status === "pending"}
-                            onClick={() => updateStatus(agent.id, "pending")}
-                          >
-                            Pending
-                          </button>
+                        <div className="d-flex flex-wrap gap-1">
+                          {agent.status !== "active" ? (
+                            <button
+                              className="btn btn-sm btn-success"
+                              disabled={
+                                updating === agent.id ||
+                                deleting === agent.id
+                              }
+                              onClick={() =>
+                                void changeStatus(agent.id, "active")
+                              }
+                            >
+                              {updating === agent.id
+                                ? "Updating..."
+                                : "Activate"}
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-sm btn-warning"
+                              disabled={
+                                updating === agent.id ||
+                                deleting === agent.id
+                              }
+                              onClick={() =>
+                                void changeStatus(agent.id, "inactive")
+                              }
+                            >
+                              {updating === agent.id
+                                ? "Updating..."
+                                : "Deactivate"}
+                            </button>
+                          )}
+
                           <button
                             className="btn btn-sm btn-danger"
-                            disabled={updating === agent.id || agent.status === "rejected"}
-                            onClick={() => updateStatus(agent.id, "rejected")}
+                            disabled={
+                              deleting === agent.id ||
+                              updating === agent.id
+                            }
+                            onClick={() => void deleteAgent(agent)}
                           >
-                            Reject
-                          </button>
-                          <button
-                            className="btn btn-sm btn-primary"
-                            onClick={() => {
-                              setResetAgent(agent);
-                              setNewPassword("");
-                              setConfirmPassword("");
-                            }}
-                          >
-                            Reset Password
+                            {deleting === agent.id
+                              ? "Deleting..."
+                              : "Delete"}
                           </button>
                         </div>
                       </td>
@@ -345,86 +455,6 @@ export default function AdminAgents() {
           )}
         </div>
       </div>
-
-      {resetAgent && (
-        <div
-          className="modal d-block"
-          tabIndex={-1}
-          style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-        >
-          <div className="modal-dialog modal-dialog-centered">
-            <div className="modal-content">
-              <div className="modal-header">
-                <h5 className="modal-title fw-bold">Reset Agent Password</h5>
-                <button
-                  type="button"
-                  className="btn-close"
-                  disabled={resetting}
-                  onClick={() => setResetAgent(null)}
-                />
-              </div>
-
-              <div className="modal-body">
-                <p>
-                  Agent: <strong>{resetAgent.agency_name || "-"}</strong>
-                </p>
-                <p>
-                  Email: <strong>{resetAgent.email || "-"}</strong>
-                </p>
-
-                <label className="form-label fw-semibold">New Password</label>
-                <input
-                  type="password"
-                  className="form-control mb-3"
-                  placeholder="Enter new password (minimum 8 characters)"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  minLength={8}
-                  autoComplete="new-password"
-                />
-
-                <label className="form-label fw-semibold">
-                  Confirm New Password
-                </label>
-                <input
-                  type="password"
-                  className="form-control"
-                  placeholder="Confirm new password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  minLength={8}
-                  autoComplete="new-password"
-                />
-
-                <small className="text-muted d-block mt-2">
-                  Password must contain at least 8 characters.
-                </small>
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  className="btn btn-secondary"
-                  disabled={resetting}
-                  onClick={() => setResetAgent(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="btn btn-primary"
-                  disabled={
-                    resetting ||
-                    newPassword.length < 8 ||
-                    newPassword !== confirmPassword
-                  }
-                  onClick={handleResetPassword}
-                >
-                  {resetting ? "Resetting..." : "Save New Password"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
